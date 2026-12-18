@@ -28,7 +28,7 @@ export function LoginPage() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-8 bg-paper p-6">
       <div>
-        <div className="mb-4 h-1.5 w-12 rounded-full bg-ticket" aria-hidden />
+        <img src="/logo.png?v=2" alt="" width={72} height={72} className="mb-4 aspect-square h-[72px] w-[72px]" />
         <h1 className="text-4xl font-bold">旅わり</h1>
         <p className="mt-1 text-[15px] text-muted">ふたり旅の支出と精算</p>
       </div>
