@@ -5,7 +5,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   return (
     <input
       className={cn(
-        'h-12 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-2 focus:outline-brand-500/30 disabled:bg-slate-100',
+        'h-12 w-full min-w-0 rounded-[10px] border border-line bg-surface px-3 text-base text-ink placeholder:text-muted/70 focus:border-rail focus:outline-none focus:ring-2 focus:ring-rail/20 disabled:bg-subtle',
         className,
       )}
       {...props}
@@ -15,7 +15,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
 
 export function Label({ children, className, htmlFor }: { children: React.ReactNode; className?: string; htmlFor?: string }) {
   return (
-    <label htmlFor={htmlFor} className={cn('mb-1.5 block text-sm font-semibold text-slate-600', className)}>
+    <label htmlFor={htmlFor} className={cn('mb-1.5 block text-[13px] font-semibold text-muted', className)}>
       {children}
     </label>
   )

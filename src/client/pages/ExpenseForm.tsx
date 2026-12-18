@@ -47,7 +47,7 @@ export function ExpenseFormPage({ id }: { id?: string }) {
 
 function BackLink() {
   return (
-    <Link href="/" className="-ml-2 rounded-full p-2 text-slate-600 active:bg-slate-100" aria-label="戻る">
+    <Link href="/" className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-subtle" aria-label="戻る">
       <ChevronLeft className="h-6 w-6" />
     </Link>
   )
@@ -156,15 +156,15 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       return
     }
     if (canConfirm && form.confirmed.trim() !== '' && (confirmedJpy === null || confirmedJpy < 0)) {
-      setError({ message: '確定日本円金額を正しく入力してください' })
+      setError({ message: '確定した円を数字で入力してください' })
       return
     }
     if (needsReconfirm) {
-      setError({ message: '金額などを変更したため、確定日本円金額の再入力が必要です（空欄にすると請求額待ちに戻ります）' })
+      setError({ message: '内容を変えたため、確定した円を入力し直してください。空欄なら請求待ちに戻ります' })
       return
     }
     if (isWallet && !form.walletId) {
-      setError({ message: '外貨ウォレットを選択（または追加）してください' })
+      setError({ message: 'ウォレットを選ぶか、追加してください' })
       return
     }
     const payload = {
@@ -231,7 +231,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="rounded-full p-2 text-rose-600 active:bg-rose-50"
+              className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-pay active:bg-pay-soft"
               aria-label="削除"
             >
               <Trash2 className="h-5 w-5" />
@@ -239,15 +239,15 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
           )
         }
       />
-      <main className="mx-auto max-w-md space-y-5 p-4 pb-40">
+      <main className="mx-auto max-w-md space-y-5 px-4 pb-48 pt-1">
         {draft.restored && !existing && (
-          <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">前回の入力途中の内容を復元しました。</p>
+          <p className="rounded-[10px] bg-warn-soft px-3 py-2 text-[13px] text-warn">入力途中の内容を復元しました。</p>
         )}
 
         <div>
           <Label htmlFor="amount">金額</Label>
-          <div className="flex items-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-4 focus-within:border-brand-500">
-            <span className="text-2xl font-bold text-slate-400">{symbol}</span>
+          <div className="flex items-center gap-2 rounded-[14px] border border-line bg-surface px-4 focus-within:border-rail focus-within:ring-2 focus-within:ring-rail/20">
+            <span className="font-num text-2xl font-semibold text-muted">{symbol}</span>
             <input
               id="amount"
               ref={amountRef}
@@ -257,7 +257,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
               placeholder="0"
               value={form.amount}
               onChange={(e) => set({ amount: e.target.value })}
-              className="h-20 min-w-0 flex-1 bg-transparent text-right text-4xl font-bold tabular-nums outline-none"
+              className="h-20 min-w-0 flex-1 bg-transparent text-right font-num text-[44px] font-bold tracking-[-0.01em] tabular-nums outline-none placeholder:text-line"
               autoFocus={!existing}
             />
           </div>
@@ -314,8 +314,8 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
         </div>
 
         <div>
-          <Label htmlFor="title">内容（空欄でもOK）</Label>
-          <Input id="title" value={form.title} maxLength={100} placeholder="例: ランチ、タクシー" onChange={(e) => set({ title: e.target.value })} />
+          <Label htmlFor="title">内容（任意）</Label>
+          <Input id="title" value={form.title} maxLength={100} placeholder="例: ランチ" onChange={(e) => set({ title: e.target.value })} />
         </div>
 
         <div>
@@ -325,45 +325,41 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
 
         <div>
           <Label htmlFor="date">支払い日</Label>
-          <Input id="date" type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
+          <Input id="date" type="date" className="appearance-none text-left" value={form.date} onChange={(e) => set({ date: e.target.value })} />
         </div>
 
         {canConfirm && (
           <div>
-            <Label htmlFor="confirmed">
-              {isWallet ? '実際の円負担額（決済時に自動両替された場合）' : '確定日本円金額（カード請求額・分かれば）'}
-            </Label>
+            <Label htmlFor="confirmed">{isWallet ? '実際の円負担額' : '確定した円（カード請求額）'}</Label>
             <Input
               id="confirmed"
               inputMode="numeric"
-              placeholder={isWallet ? '未入力なら両替レートで換算' : '未入力なら「請求額待ち」'}
+              className="font-num text-lg tabular-nums placeholder:font-sans placeholder:text-base"
+              placeholder={isWallet ? '未入力なら両替レートで換算' : '未入力なら請求待ち'}
               value={form.confirmed}
               onChange={(e) => set({ confirmed: e.target.value })}
             />
             {needsReconfirm && (
-              <div className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">
-                金額・通貨・支払者・支払い方法を変更したため、確定額（¥{original!.confirmedJpy?.toLocaleString('ja-JP')}）は再入力が必要です。
-                <button type="button" onClick={() => set({ confirmed: '' })} className="ml-2 font-bold underline">
-                  空にして請求額待ちに戻す
+              <div className="mt-2 rounded-[10px] bg-warn-soft p-3 text-[13px] text-warn" role="alert">
+                内容を変えたため、確定額（¥{original!.confirmedJpy?.toLocaleString('ja-JP')}）の再入力が必要です。
+                <button type="button" onClick={() => set({ confirmed: '' })} className="ml-2 inline-flex min-h-11 items-center font-bold underline">
+                  空にして請求待ちに戻す
                 </button>
               </div>
             )}
           </div>
         )}
         {!canConfirm && existing?.confirmedJpy != null && (
-          <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            この支払い方法・通貨では確定日本円金額は使われません。保存すると確定額（¥{existing.confirmedJpy.toLocaleString('ja-JP')}）は破棄されます。
+          <p className="rounded-[10px] bg-warn-soft p-3 text-[13px] text-warn">
+            この支払い方法では確定額（¥{existing.confirmedJpy.toLocaleString('ja-JP')}）は使われず、保存すると破棄されます。
           </p>
         )}
         {form.method === 'cash' && form.currency !== 'JPY' && (
-          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
-            {nameOf(form.payerId)}の現金の両替履歴（{form.currency}）の加重平均レートで円換算します。
-          </p>
+          <p className="text-[13px] text-muted">{nameOf(form.payerId)}の両替履歴の平均レートで円に換算します。</p>
         )}
         {isWallet && form.currency !== 'JPY' && (
-          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
-            事前に両替した残高から払った場合は、{nameOf(form.payerId)}の「{state.wallets.find((w) => w.id === form.walletId)?.name ?? 'ウォレット'}」の両替履歴（{form.currency}）の加重平均レートで円換算します。
-            決済時に自動両替された場合は、実際の円負担額を入力するとそちらを優先します。
+          <p className="text-[13px] text-muted">
+            {nameOf(form.payerId)}の「{state.wallets.find((w) => w.id === form.walletId)?.name ?? 'ウォレット'}」の平均レートで換算します。自動両替なら円負担額を入力します。
           </p>
         )}
 
@@ -379,7 +375,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
         )}
       </main>
 
-      <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur">
+      <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface shadow-[0_-4px_12px_rgba(23,32,29,0.06)]">
         <div className="mx-auto max-w-md p-3">
           <Button size="lg" className="w-full" disabled={saving} onClick={() => void save()}>
             {saving ? '保存中…' : existing ? '更新する' : '登録する'}
@@ -391,7 +387,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="この支出を削除しますか？"
-        message={`${existing?.title || '名称未入力'} を削除します。この操作は取り消せません。`}
+        message={`${existing?.title || '名称なし'} を削除します。元に戻せません。`}
         confirmLabel="削除する"
         busy={saving}
         onConfirm={() => void remove()}

@@ -1,7 +1,7 @@
 import { useState } from 'react'
+import { Avatar, ErrorBox } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
-import { ErrorBox } from '@/components/common'
 import { api, ApiError } from '@/lib/api'
 import { useStore } from '@/lib/store'
 
@@ -19,18 +19,18 @@ export function LoginPage() {
       await api.post('/api/login', { passcode })
       onLoggedIn()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'ログインに失敗しました')
+      setError(e instanceof ApiError ? e.message : 'ログインに失敗しました。もう一度試してください')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-6">
-      <div className="text-center">
-        <img src="/icon.svg" alt="" className="mx-auto h-20 w-20 rounded-2xl shadow" />
-        <h1 className="mt-4 text-2xl font-extrabold">旅わり</h1>
-        <p className="mt-1 text-sm text-slate-500">旅行の支出と精算</p>
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-8 bg-paper p-6">
+      <div>
+        <div className="mb-4 h-1.5 w-12 rounded-full bg-ticket" aria-hidden />
+        <h1 className="text-4xl font-bold">旅わり</h1>
+        <p className="mt-1 text-[15px] text-muted">ふたり旅の支出と精算</p>
       </div>
       <form
         className="space-y-4"
@@ -64,19 +64,26 @@ export function ViewerPicker() {
   if (!state) return null
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-6">
-      <div className="text-center">
-        <h1 className="text-2xl font-extrabold">{state.trip.name}</h1>
-        <p className="mt-2 text-slate-600">あなたはどちらですか？</p>
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 bg-paper p-6">
+      <div>
+        <p className="text-[13px] text-muted">{state.trip.name}</p>
+        <h1 className="mt-1 text-2xl font-bold">どちらですか？</h1>
       </div>
       <div className="grid gap-3">
-        {members.map((m) => (
-          <Button key={m.id} size="lg" variant="outline" className="h-20 text-xl" onClick={() => setViewer(m.id)}>
-            {m.name}
+        {members.map((m, i) => (
+          <Button
+            key={m.id}
+            size="lg"
+            variant="outline"
+            className="h-20 justify-start gap-4 px-5 text-xl"
+            onClick={() => setViewer(m.id)}
+          >
+            <Avatar name={m.name} index={i} className="h-11 w-11 text-lg" />
+            <span className="min-w-0 truncate">{m.name}</span>
           </Button>
         ))}
       </div>
-      <p className="text-center text-xs text-slate-500">この端末に記憶されます。設定画面でいつでも切り替えられます。</p>
+      <p className="text-[13px] text-muted">この端末に記憶されます。設定からいつでも切り替えられます。</p>
     </main>
   )
 }

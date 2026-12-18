@@ -3,17 +3,29 @@
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP',
     'Yu Gothic', system-ui, sans-serif;
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-500: #6366f1;
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
+  --font-num: 'Barlow Semi Condensed', var(--font-sans);
+
+  --color-paper: #edefec;
+  --color-surface: #ffffff;
+  --color-ink: #17201d;
+  --color-muted: #66706b;
+  --color-line: #d6dbd7;
+  --color-subtle: #e3e7e4;
+  --color-rail: #0f5a4b;
+  --color-rail-dark: #0a463a;
+  --color-rail-soft: #dceae5;
+  --color-ticket: #f5c842;
+  --color-pay: #b4432c;
+  --color-receive: #1f7a52;
+  --color-warn: #8a5a00;
+  --color-warn-soft: #fbefcb;
+  --color-pay-soft: #f6e1db;
 }
 
 html,
 body {
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--color-paper);
+  color: var(--color-ink);
   overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -31,6 +43,29 @@ body {
   button {
     font: inherit;
   }
+  :focus-visible {
+    outline: 2px solid var(--color-rail);
+    outline-offset: 2px;
+  }
+  input[type='date'] {
+    appearance: none;
+    -webkit-appearance: none;
+    min-width: 0;
+    width: 100%;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    text-align: left;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 .safe-bottom {
@@ -38,4 +73,33 @@ body {
 }
 .safe-top {
   padding-top: env(safe-area-inset-top);
+}
+
+/* 切符の切り取り線: 左右の半円ノッチ + 破線 */
+.ticket-perforation {
+  position: relative;
+  height: 20px;
+}
+.ticket-perforation::before,
+.ticket-perforation::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  background: var(--color-paper);
+  border-radius: 9999px;
+}
+.ticket-perforation::before {
+  left: -10px;
+}
+.ticket-perforation::after {
+  right: -10px;
+}
+.ticket-perforation > span {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  border-top: 2px dashed var(--color-line);
 }

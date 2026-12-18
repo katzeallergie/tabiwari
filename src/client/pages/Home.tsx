@@ -1,25 +1,16 @@
-import { AlertTriangle, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Link } from 'wouter'
-import { settlementMessage, type Settlement } from '@shared/calc'
+import { settlementMessage } from '@shared/calc'
 import { formatJpy, formatMoney, type Currency } from '@shared/money'
-import { EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
-import { Card } from '@/components/ui/card'
-import { useLoaded, useStore } from '@/lib/store'
-import { cn, formatDay, methodLabel } from '@/lib/utils'
+import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
+import { useLoaded } from '@/lib/store'
+import { cn, methodLabel } from '@/lib/utils'
 
-function SettlementBlock({ s, viewerId, label, tone }: { s: Settlement; viewerId: string; label: string; tone: 'main' | 'sub' }) {
-  const { nameOf } = useStore()
-  const msg = settlementMessage(s, viewerId, nameOf)
-  const color = msg.kind === 'receive' ? 'text-emerald-600' : msg.kind === 'pay' ? 'text-rose-600' : 'text-slate-500'
-  return (
-    <div className={cn(tone === 'sub' && 'border-t border-dashed border-slate-200 pt-3')}>
-      <p className="text-xs font-bold text-slate-500">{label}</p>
-      <p className={cn('mt-0.5 font-semibold text-slate-700', tone === 'main' ? 'text-base' : 'text-sm')}>{msg.text}</p>
-      <p className={cn('font-extrabold tabular-nums', color, tone === 'main' ? 'text-4xl' : 'text-2xl')}>
-        {msg.kind === 'none' ? '¥0' : formatJpy(msg.amount)}
-      </p>
-    </div>
-  )
+/** YYYY-MM-DD → 「12月13日（日）」 */
+function dayHeading(s: string): string {
+  const [y, m, d] = s.split('-').map(Number)
+  const wd = ['日', '月', '火', '水', '木', '金', '土'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+  return `${m}月${d}日（${wd}）`
 }
 
 export function HomePage() {
@@ -34,117 +25,153 @@ export function HomePage() {
   const list = [...summary.views].sort((a, b) =>
     a.expense.date === b.expense.date ? b.expense.createdAt.localeCompare(a.expense.createdAt) : b.expense.date.localeCompare(a.expense.date),
   )
+  const groups: { date: string; items: typeof list }[] = []
+  for (const v of list) {
+    const last = groups[groups.length - 1]
+    if (last && last.date === v.expense.date) last.items.push(v)
+    else groups.push({ date: v.expense.date, items: [v] })
+  }
+  const indexOf = (id: string) => Math.max(0, members.findIndex((m) => m.id === id))
+
+  const msg = settlementMessage(firm, viewerId, nameOf)
+  const msgProv = settlementMessage(withProvisional, viewerId, nameOf)
+  const msgColor = msg.kind === 'receive' ? 'text-receive' : msg.kind === 'pay' ? 'text-pay' : 'text-muted'
+  const waitParts = [
+    counts.provisional > 0 ? `請求待ち${counts.provisional}` : null,
+    counts.pending > 0 ? `換算待ち${counts.pending}` : null,
+  ].filter(Boolean)
+  const showStub = counts.provisional > 0 || waiting > 0 || pendingText !== ''
 
   return (
     <>
       <PageHeader
         title={state.trip.name}
         right={
-          <Link href="/settings" className="shrink-0 rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700">
-            {viewer.name}
+          <Link
+            href="/settings"
+            className="flex h-11 max-w-[8rem] items-center whitespace-nowrap text-sm font-semibold text-rail"
+            aria-label={`表示: ${viewer.name}（設定を開く）`}
+          >
+            <span className="truncate rounded-full bg-rail-soft px-3 py-1">{viewer.name}</span>
           </Link>
         }
       />
-      <main className="mx-auto max-w-md space-y-4 p-4 pb-44">
+      <main className="mx-auto max-w-md space-y-5 px-4 pb-52 pt-1">
         {loadError && <ErrorBox message={loadError} onRetry={() => void refresh()} />}
 
-        <Card className="space-y-3">
-          <SettlementBlock s={firm} viewerId={viewerId} label="精算（確定・現金分）" tone="main" />
-          {counts.provisional > 0 && (
-            <SettlementBlock s={withProvisional} viewerId={viewerId} label={`暫定カード分（${counts.provisional}件）を含めた場合`} tone="sub" />
-          )}
-          {waiting > 0 ? (
-            <div className="flex gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="status">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="min-w-0">
-                <p className="font-bold">最終精算は未完了です</p>
-                <p>
-                  {counts.provisional > 0 && `カード請求額待ち ${counts.provisional}件（暫定）`}
-                  {counts.provisional > 0 && counts.pending > 0 && '、'}
-                  {counts.pending > 0 && `換算待ち ${counts.pending}件`}
-                </p>
-                {counts.pending > 0 && (
-                  <p className="mt-1">換算待ち（{pendingText}）は円換算の合計に含まれていません。</p>
-                )}
-                <Link href="/pending" className="mt-1 inline-block font-bold underline">
-                  未確定一覧を開く
-                </Link>
-              </div>
-            </div>
-          ) : (
-            summary.views.length > 0 && <p className="text-sm font-semibold text-emerald-700">未確定・換算待ちはありません</p>
-          )}
-          {counts.cash > 0 && (
-            <p className="text-xs text-slate-500">現金・ウォレット払いの円換算は、両替履歴を追加・変更すると変わります。</p>
-          )}
-        </Card>
-
-        <Card>
-          <div className="flex items-baseline justify-between">
-            <p className="text-sm font-bold text-slate-500">旅行費用の合計（円換算済み）</p>
-            <p className="text-2xl font-extrabold tabular-nums">{formatJpy(firm.total)}</p>
+        <section aria-label="精算" className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_6px_16px_rgba(23,32,29,0.10)]">
+          <span className="absolute inset-y-0 left-0 w-1.5 bg-ticket" aria-hidden />
+          <div className="py-5 pl-7 pr-5">
+            <p className={cn('text-[15px] font-semibold', msgColor)}>{msg.text}</p>
+            <p className={cn('mt-1 font-num text-[52px] font-bold leading-none tracking-[-0.01em] tabular-nums', msg.kind === 'none' ? 'text-muted' : 'text-ink')}>
+              {msg.kind === 'none' ? '¥0' : formatJpy(msg.amount)}
+            </p>
           </div>
-          <table className="mt-3 w-full text-sm">
+          {showStub && (
+            <>
+              <div className="ticket-perforation" aria-hidden>
+                <span />
+              </div>
+              <div className="space-y-0.5 py-2.5 pl-7 pr-5 text-[13px]">
+                {counts.provisional > 0 && (
+                  <p>
+                    カード暫定分を含めると{' '}
+                    <span className="font-num text-[15px] font-semibold tabular-nums">
+                      {msgProv.kind === 'none' ? '¥0' : formatJpy(msgProv.amount)}
+                    </span>
+                    {msgProv.kind !== 'none' && msgProv.text !== msg.text && <span className="text-muted">（{msgProv.text}）</span>}
+                  </p>
+                )}
+                {waiting > 0 && (
+                  <p className="flex items-center justify-between gap-3">
+                    <span className="min-w-0">
+                      未確定 <span className="font-num tabular-nums">{waiting}</span>件（{waitParts.join('・')}）
+                    </span>
+                    <Link href="/pending" className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap font-bold text-rail underline">
+                      確認する
+                    </Link>
+                  </p>
+                )}
+                {pendingText !== '' && <p className="text-muted">換算待ちの {pendingText} は合計に未反映</p>}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section aria-label="合計" className="rounded-[14px] border border-line bg-surface p-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="whitespace-nowrap text-[15px] font-bold">合計</p>
+            <p className="font-num text-2xl font-bold tabular-nums">{formatJpy(firm.total)}</p>
+          </div>
+          <table className="mt-2 w-full text-sm">
             <thead>
-              <tr className="text-left text-xs text-slate-500">
-                <th className="py-1 font-semibold" />
-                <th className="py-1 text-right font-semibold">支払額</th>
-                <th className="py-1 text-right font-semibold">負担額</th>
+              <tr className="text-left text-[13px] text-muted">
+                <th className="py-1" />
+                <th className="whitespace-nowrap py-1 text-right font-semibold">支払った</th>
+                <th className="whitespace-nowrap py-1 pl-3 text-right font-semibold">負担分</th>
               </tr>
             </thead>
             <tbody>
               {members.map((m) => {
                 const t = firm.members.find((x) => x.memberId === m.id)!
                 return (
-                  <tr key={m.id} className="border-t border-slate-100">
-                    <td className="break-words py-2 pr-2 font-semibold">
-                      {m.name}
-                      {m.id === viewerId && <span className="ml-1 text-xs text-brand-700">（あなた）</span>}
-                    </td>
-                    <td className="py-2 text-right tabular-nums">{formatJpy(t.paid)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatJpy(t.owed)}</td>
+                  <tr key={m.id} className="border-t border-line">
+                    <td className="break-words py-2.5 pr-2 font-semibold">{m.name}</td>
+                    <td className="whitespace-nowrap py-2.5 text-right font-num text-[15px] tabular-nums">{formatJpy(t.paid)}</td>
+                    <td className="whitespace-nowrap py-2.5 pl-3 text-right font-num text-[15px] tabular-nums">{formatJpy(t.owed)}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
-        </Card>
+        </section>
 
         <section>
-          <h2 className="mb-2 px-1 text-sm font-bold text-slate-500">支出履歴（{list.length}件）</h2>
+          <h2 className="mb-2 flex items-baseline gap-2 px-1 text-[15px] font-bold">
+            支出履歴
+            <span className="font-num text-[13px] font-medium tabular-nums text-muted">{list.length}件</span>
+          </h2>
           {list.length === 0 ? (
-            <EmptyState title="まだ支出がありません" hint="下の「支出を追加」から登録しましょう" />
+            <EmptyState title="まだ支出がありません" hint="下の「支出を追加」から登録できます。" />
           ) : (
-            <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-              {list.map(({ expense: e, conv }) => (
-                <li key={e.id}>
-                  <Link href={`/expense/${e.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-slate-50">
-                    <div className="min-w-0 flex-1">
-                      <p className={cn('truncate font-semibold', !e.title && 'text-slate-400')}>{e.title || '名称未入力'}</p>
-                      <p className="truncate text-xs text-slate-500">
-                        {formatDay(e.date)} · {nameOf(e.payerId)} · {methodLabel(e, state.wallets)}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="font-bold tabular-nums">{formatMoney(e.amount, e.currency)}</p>
-                      <p className="flex items-center justify-end gap-1.5 text-xs tabular-nums text-slate-500">
-                        {e.currency !== 'JPY' && (conv.jpy === null ? '— 円' : `${conv.status === 'confirmed' ? '' : '≒'}${formatJpy(conv.jpy)}`)}
-                        <StatusBadge status={conv.status} />
-                      </p>
-                    </div>
-                  </Link>
-                </li>
+            <div className="space-y-4">
+              {groups.map((g) => (
+                <div key={g.date}>
+                  <h3 className="mb-1.5 px-1 font-num text-[13px] font-semibold text-muted">{dayHeading(g.date)}</h3>
+                  <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+                    {g.items.map(({ expense: e, conv }) => (
+                      <li key={e.id}>
+                        <Link href={`/expense/${e.id}`} className="flex min-h-14 items-center gap-3 px-3 py-2.5 active:bg-paper">
+                          <Avatar name={nameOf(e.payerId)} index={indexOf(e.payerId)} />
+                          <div className="min-w-0 flex-1">
+                            <p className={cn('truncate text-[15px] font-semibold', !e.title && 'text-muted')}>{e.title || '名称なし'}</p>
+                            <p className="truncate text-[13px] text-muted">{methodLabel(e, state.wallets)}</p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="whitespace-nowrap font-num text-base font-semibold tabular-nums">{formatMoney(e.amount, e.currency)}</p>
+                            {e.currency !== 'JPY' && (
+                              <p className="flex items-center justify-end gap-1.5 whitespace-nowrap font-num text-[13px] tabular-nums text-muted">
+                                {conv.jpy === null ? '—' : `${conv.status === 'confirmed' ? '' : '≒'}${formatJpy(conv.jpy)}`}
+                                <StatusBadge status={conv.status} />
+                              </p>
+                            )}
+                          </div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
       </main>
 
-      <div className="fixed inset-x-0 bottom-16 z-20 safe-bottom pointer-events-none">
+      <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 safe-bottom">
         <div className="mx-auto max-w-md px-4 pb-3">
           <Link
             href="/expense/new"
-            className="pointer-events-auto flex h-14 items-center justify-center gap-2 rounded-2xl bg-brand-600 text-lg font-bold text-white shadow-lg active:bg-brand-700"
+            className="pointer-events-auto flex h-14 items-center justify-center gap-2 whitespace-nowrap rounded-[14px] bg-rail text-lg font-bold text-white shadow-[0_6px_16px_rgba(23,32,29,0.22)] active:bg-rail-dark"
           >
             <Plus className="h-6 w-6" />
             支出を追加

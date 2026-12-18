@@ -11,20 +11,25 @@ export function BottomNav({ pendingCount }: { pendingCount: number }) {
     { href: '/settings', label: '設定', icon: Settings },
   ]
   return (
-    <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur" aria-label="メインメニュー">
+    <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface" aria-label="メインメニュー">
       <ul className="mx-auto grid max-w-md grid-cols-4">
         {items.map(({ href, label, icon: Icon, badge }) => {
           const active = href === '/' ? loc === '/' : loc.startsWith(href)
           return (
-            <li key={href}>
+            <li key={href} className="min-w-0">
               <Link
                 href={href}
-                className={cn('relative flex h-16 flex-col items-center justify-center gap-0.5 text-xs font-semibold', active ? 'text-brand-700' : 'text-slate-500')}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'relative flex h-16 flex-col items-center justify-center gap-0.5 whitespace-nowrap text-xs font-semibold',
+                  active ? 'text-rail' : 'text-muted',
+                )}
               >
+                {active && <span className="absolute left-1/2 top-0 h-[3px] w-8 -translate-x-1/2 rounded-b-full bg-rail" aria-hidden />}
                 <span className="relative">
                   <Icon className="h-6 w-6" />
                   {!!badge && (
-                    <span className="absolute -right-3 -top-1.5 min-w-5 rounded-full bg-rose-600 px-1 text-center text-[11px] leading-5 text-white">
+                    <span className="absolute -right-3 -top-1.5 min-w-5 rounded-full bg-pay px-1 text-center font-num text-[11px] font-semibold leading-5 tabular-nums text-white">
                       {badge}
                     </span>
                   )}

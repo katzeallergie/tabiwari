@@ -7,13 +7,12 @@ import type { Exchange } from '@shared/types'
 import { EmptyState, ErrorBox, PageHeader, Segmented } from '@/components/common'
 import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Sheet } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
-import { cn, formatDay, localDateString } from '@/lib/utils'
+import { cn, formatDayLong, localDateString } from '@/lib/utils'
 
 interface Form {
   id: string
@@ -33,6 +32,12 @@ export function ExchangesPage() {
   const [editing, setEditing] = useState<Exchange | 'new' | null>(null)
   const stats = exchangeStats(state.exchanges)
   const list = [...state.exchanges].sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)))
+  const groups: { date: string; items: Exchange[] }[] = []
+  for (const x of list) {
+    const last = groups[groups.length - 1]
+    if (last && last.date === x.date) last.items.push(x)
+    else groups.push({ date: x.date, items: [x] })
+  }
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
 
   return (
@@ -46,57 +51,75 @@ export function ExchangesPage() {
           </Button>
         }
       />
-      <main className="mx-auto max-w-md space-y-4 p-4 pb-28">
+      <main className="mx-auto max-w-md space-y-5 px-4 pb-28 pt-1">
         {loadError && <ErrorBox message={loadError} onRetry={() => void refresh()} />}
-        <p className="rounded-xl bg-slate-100 p-3 text-xs text-slate-600">
-          現金・ウォレット払いの円換算に使う、メンバー別・通貨別・取得先（現金／ウォレット）別の加重平均レート（日本円支払総額 ÷ 外貨受取総額）です。両替・チャージ自体は支出に含まれません。
-        </p>
+        <p className="px-1 text-[13px] text-muted">現金・ウォレット払いは、この平均レートで円に換算します。</p>
 
         <section className="space-y-2">
           {stats.length === 0 ? (
-            <EmptyState title="両替履歴がありません" hint="現金・ウォレットの支出は、両替を登録すると円換算されます" />
+            <EmptyState title="両替履歴がありません" hint="両替を登録すると、現金・ウォレット払いが円に換算されます。" />
           ) : (
             members.flatMap((m) =>
               stats
                 .filter((s) => s.ownerId === m.id)
                 .map((s) => (
-                  <Card key={`${s.ownerId}-${s.currency}-${s.walletId ?? 'cash'}`} className="p-3">
-                    <div className="flex items-baseline justify-between">
-                      <p className="font-bold">
-                        {m.name} · {s.currency} · {sourceName(s.walletId)}
-                      </p>
-                      <p className="text-xl font-extrabold tabular-nums text-brand-700">¥{formatRate(s.jpyPaid, s.foreignAmount)}</p>
+                  <div key={`${s.ownerId}-${s.currency}-${s.walletId ?? 'cash'}`} className="rounded-[14px] border border-line bg-surface p-4">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="min-w-0 truncate text-[15px] font-bold">{m.name}</p>
+                      <span className="shrink-0 rounded-md bg-rail-soft px-1.5 py-0.5 font-num text-xs font-semibold leading-4 text-rail">{s.currency}</span>
+                      <span className="min-w-0 truncate text-[13px] text-muted">{sourceName(s.walletId)}</span>
                     </div>
-                    <p className="text-xs text-slate-500">
-                      取得 {formatMoney(s.foreignAmount, s.currency)} ／ 支払 {formatJpy(s.jpyPaid)} ／ {s.count}回 — 加重平均（円/{s.currency}）
+                    <p className="mt-1 whitespace-nowrap font-num text-[32px] font-bold leading-tight tracking-[-0.01em] tabular-nums">
+                      ¥{formatRate(s.jpyPaid, s.foreignAmount)}
+                      <span className="ml-1 text-base font-semibold text-muted">/{s.currency}</span>
                     </p>
-                  </Card>
+                    <p className="text-[13px] text-muted">
+                      <span className="font-num tabular-nums">{formatMoney(s.foreignAmount, s.currency)}</span> を{' '}
+                      <span className="font-num tabular-nums">{formatJpy(s.jpyPaid)}</span> で取得（
+                      <span className="font-num tabular-nums">{s.count}</span>回）
+                    </p>
+                  </div>
                 )),
             )
           )}
         </section>
 
-        {list.length > 0 && (
+        {groups.length > 0 && (
           <section>
-            <h2 className="mb-2 px-1 text-sm font-bold text-slate-500">両替履歴</h2>
-            <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-              {list.map((x) => (
-                <li key={x.id}>
-                  <button type="button" onClick={() => setEditing(x)} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-slate-50">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold">
-                        {formatJpy(x.jpyPaid)} → {formatMoney(x.foreignAmount, x.currency)}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">
-                        {formatDay(x.date)} · {nameOf(x.ownerId)} · {sourceName(x.sourceWalletId)}
-                        {x.memo && ` · ${x.memo}`}
-                      </p>
-                    </div>
-                    <p className="shrink-0 text-sm font-bold tabular-nums text-slate-600">¥{formatRate(x.jpyPaid, x.foreignAmount)}</p>
-                  </button>
-                </li>
+            <h2 className="mb-2 px-1 text-[15px] font-bold">両替履歴</h2>
+            <div className="space-y-4">
+              {groups.map((g) => (
+                <div key={g.date}>
+                  <h3 className="mb-1.5 px-1 font-num text-[13px] font-semibold text-muted">{formatDayLong(g.date)}</h3>
+                  <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+                    {g.items.map((x) => (
+                      <li key={x.id}>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(x)}
+                          className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-paper"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-num text-base font-semibold tabular-nums">{formatMoney(x.foreignAmount, x.currency)}</p>
+                            <p className="flex min-w-0 gap-2 text-[13px] text-muted">
+                              <span className="shrink-0 whitespace-nowrap">{nameOf(x.ownerId)}</span>
+                              <span className="shrink-0 whitespace-nowrap">{sourceName(x.sourceWalletId)}</span>
+                              {x.memo && <span className="min-w-0 truncate">{x.memo}</span>}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="whitespace-nowrap font-num text-base font-semibold tabular-nums">{formatJpy(x.jpyPaid)}</p>
+                            <p className="whitespace-nowrap font-num text-[13px] tabular-nums text-muted">
+                              ¥{formatRate(x.jpyPaid, x.foreignAmount)}/{x.currency}
+                            </p>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           </section>
         )}
       </main>
@@ -149,7 +172,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
     if (saving) return
     setError(null)
     if (!jpy || !foreign) {
-      setError({ message: '日本円の支払額と、受け取った外貨の金額を入力してください' })
+      setError({ message: '支払った円と受け取った額を入力してください' })
       return
     }
     const parsed = exchangeInputSchema.safeParse({
@@ -177,7 +200,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
       onClose()
     } catch (e) {
       const err = e instanceof ApiError ? e : null
-      setError({ message: err?.message ?? '保存に失敗しました', conflict: err?.code === 'CONFLICT' })
+      setError({ message: err?.message ?? '保存できませんでした。もう一度試してください', conflict: err?.code === 'CONFLICT' })
     } finally {
       setSaving(false)
     }
@@ -193,14 +216,37 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
     } catch (e) {
       setConfirmDelete(false)
       const err = e instanceof ApiError ? e : null
-      setError({ message: err?.message ?? '削除に失敗しました', conflict: err?.code === 'CONFLICT' })
+      setError({ message: err?.message ?? '削除できませんでした。もう一度試してください', conflict: err?.code === 'CONFLICT' })
     } finally {
       setSaving(false)
     }
   }
 
+  const footer = (
+    <div className="space-y-2">
+      {error && (
+        <div>
+          <ErrorBox message={error.message} />
+          {error.conflict && (
+            <Button variant="outline" className="mt-2 w-full" onClick={() => void refresh().then(onClose)}>
+              最新の内容を読み込んで閉じる
+            </Button>
+          )}
+        </div>
+      )}
+      <Button size="lg" className="w-full" disabled={saving} onClick={() => void save()}>
+        {saving ? '保存中…' : existing ? '更新する' : '登録する'}
+      </Button>
+      {existing && (
+        <Button variant="ghost" className="w-full text-pay active:bg-pay-soft" disabled={saving} onClick={() => setConfirmDelete(true)}>
+          削除する
+        </Button>
+      )}
+    </div>
+  )
+
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()} title={existing ? '両替を編集' : '両替を追加'}>
+    <Sheet open onOpenChange={(o) => !o && onClose()} title={existing ? '両替を編集' : '両替を追加'} footer={footer}>
       <div className="space-y-4">
         <div>
           <Label>通貨</Label>
@@ -214,62 +260,40 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
           />
         </div>
         <div>
-          <Label>所有者</Label>
+          <Label htmlFor="xjpy">支払った円（手数料込み）</Label>
+          <Input id="xjpy" inputMode="numeric" className="font-num text-lg tabular-nums" placeholder="例: 30000" value={f.jpy} onChange={(e) => set({ jpy: e.target.value })} />
+        </div>
+        <div>
+          <Label htmlFor="xforeign">受け取った額（{f.currency}）</Label>
+          <Input id="xforeign" inputMode="decimal" className="font-num text-lg tabular-nums" placeholder="例: 165.00" value={f.foreign} onChange={(e) => set({ foreign: e.target.value })} />
+        </div>
+        <div className={cn('flex items-center justify-between gap-3 rounded-[10px] px-3 py-2.5', rate ? 'bg-rail-soft text-rail' : 'bg-subtle text-muted')}>
+          <span className="whitespace-nowrap text-[13px] font-semibold">実質レート</span>
+          <span className="min-w-0 truncate font-num text-xl font-bold tabular-nums">{rate ? `¥${rate} /${f.currency}` : '—'}</span>
+        </div>
+        <div>
+          <Label>誰の両替</Label>
           <Segmented value={f.ownerId} options={state.members.map((m) => ({ value: m.id, label: m.name }))} onChange={(ownerId) => set({ ownerId })} />
         </div>
         <div>
           <Label>取得先</Label>
           <WalletPicker includeCash value={f.walletId || null} onChange={(id) => set({ walletId: id ?? '' })} />
-          <p className="mt-1.5 text-xs text-slate-500">
-            ウォレットの外貨をATMで現金化した場合は、新しい両替として登録しないでください（二重計上になります）。その現金で払った支出は、支払い方法を「ウォレット」にして記録します。
-          </p>
-        </div>
-        <div>
-          <Label htmlFor="xjpy">支払った日本円（手数料込み）</Label>
-          <Input id="xjpy" inputMode="numeric" placeholder="例: 30000" value={f.jpy} onChange={(e) => set({ jpy: e.target.value })} />
-        </div>
-        <div>
-          <Label htmlFor="xforeign">受け取った外貨（{f.currency}）</Label>
-          <Input id="xforeign" inputMode="decimal" placeholder="例: 165.00" value={f.foreign} onChange={(e) => set({ foreign: e.target.value })} />
-        </div>
-        <div className={cn('rounded-xl p-3 text-center', rate ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400')}>
-          <p className="text-xs font-semibold">実質両替レート</p>
-          <p className="text-2xl font-extrabold tabular-nums">{rate ? `¥${rate} / ${f.currency}` : '—'}</p>
+          <p className="mt-1.5 text-[13px] text-muted">ウォレットからATMで引き出した現金は、両替として登録しません。</p>
         </div>
         <div>
           <Label htmlFor="xdate">両替日</Label>
-          <Input id="xdate" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
+          <Input id="xdate" type="date" className="appearance-none text-left" value={f.date} onChange={(e) => set({ date: e.target.value })} />
         </div>
         <div>
           <Label htmlFor="xmemo">メモ（任意）</Label>
-          <Input id="xmemo" maxLength={200} placeholder="例: ウィーン空港ATM" value={f.memo} onChange={(e) => set({ memo: e.target.value })} />
-        </div>
-        {error && (
-          <div>
-            <ErrorBox message={error.message} />
-            {error.conflict && (
-              <Button variant="outline" className="mt-2 w-full" onClick={() => void refresh().then(onClose)}>
-                最新の内容を読み込んで閉じる
-              </Button>
-            )}
-          </div>
-        )}
-        <div className="grid gap-2 pb-2">
-          <Button size="lg" disabled={saving} onClick={() => void save()}>
-            {saving ? '保存中…' : existing ? '更新する' : '登録する'}
-          </Button>
-          {existing && (
-            <Button variant="outline" className="text-rose-600" disabled={saving} onClick={() => setConfirmDelete(true)}>
-              削除する
-            </Button>
-          )}
+          <Input id="xmemo" maxLength={200} placeholder="例: ウィーン空港" value={f.memo} onChange={(e) => set({ memo: e.target.value })} />
         </div>
       </div>
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title="この両替履歴を削除しますか？"
-        message="削除すると、該当する現金・ウォレット払いの円換算額も再計算されます。"
+        title="この両替を削除しますか？"
+        message="該当する現金・ウォレット払いの円換算も再計算されます。"
         confirmLabel="削除する"
         busy={saving}
         onConfirm={() => void remove()}

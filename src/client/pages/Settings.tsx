@@ -1,50 +1,110 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { parseRateMicro, rateMicroToInput, type ForeignCurrency } from '@shared/money'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input, Label } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
 import { downloadCsv, exchangesCsv, expensesCsv } from '@/lib/csv'
 import { useLoaded } from '@/lib/store'
-import { localDateString } from '@/lib/utils'
+import { cn, localDateString } from '@/lib/utils'
 
-function SaveRow({ label, initial, placeholder, inputMode, onSave, onClear, clearLabel = '設定を解除' }: {
-  clearLabel?: string
+function Section({ title, helper, children }: { title: string; helper?: string; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className="px-1 text-[15px] font-bold">{title}</h2>
+      {helper && <p className="mt-0.5 px-1 text-[13px] text-muted">{helper}</p>}
+      <div className="mt-2 divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">{children}</div>
+    </section>
+  )
+}
+
+function SaveRow({
+  label,
+  initial,
+  placeholder,
+  inputMode,
+  onSave,
+  onClear,
+  clearLabel = 'クリア',
+  danger,
+}: {
   label: string
   initial: string
   placeholder?: string
   inputMode?: 'text' | 'decimal'
   onSave: (v: string) => Promise<void>
   onClear?: () => Promise<void>
+  clearLabel?: string
+  danger?: boolean
 }) {
   const [v, setV] = useState(initial)
-  const [state, setState] = useState<'idle' | 'busy' | 'saved' | string>('idle')
+  const [state, setState] = useState<'idle' | 'busy' | 'saved' | { error: string }>('idle')
+  const dirty = v.trim() !== initial.trim()
   async function run(fn: () => Promise<void>) {
     setState('busy')
     try {
       await fn()
       setState('saved')
-      setTimeout(() => setState('idle'), 1500)
+      setTimeout(() => setState('idle'), 1800)
     } catch (e) {
-      setState(e instanceof ApiError ? e.message : '保存に失敗しました')
+      setState({ error: e instanceof ApiError ? e.message : '保存できませんでした。もう一度試してください' })
     }
   }
+  const save = () => {
+    if (dirty && state !== 'busy') void run(() => onSave(v))
+  }
   return (
-    <div>
-      <Label>{label}</Label>
-      <div className="flex gap-2">
-        <Input aria-label={label} value={v} inputMode={inputMode} placeholder={placeholder} onChange={(e) => setV(e.target.value)} />
-        <Button variant="secondary" disabled={state === 'busy'} onClick={() => void run(() => onSave(v))}>
-          {state === 'saved' ? '保存済' : '保存'}
-        </Button>
+    <div className="px-4 py-2">
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-[13px] font-semibold text-muted">{label}</span>
+        {state === 'saved' ? (
+          <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-receive" role="status">
+            保存しました
+          </span>
+        ) : (
+          onClear &&
+          initial !== '' && (
+            <button
+              type="button"
+              className={cn(
+                'flex h-11 shrink-0 items-center whitespace-nowrap px-2 text-[13px] font-semibold',
+                danger ? 'text-pay' : 'text-muted',
+              )}
+              onClick={() =>
+                void run(async () => {
+                  await onClear()
+                  setV('')
+                })
+              }
+            >
+              {clearLabel}
+            </button>
+          )
+        )}
       </div>
-      {onClear && initial !== '' && (
-        <button type="button" className="mt-1 text-sm font-semibold text-rose-600" onClick={() => void run(async () => { await onClear(); setV('') })}>
-          {clearLabel}
-        </button>
-      )}
-      {state !== 'idle' && state !== 'busy' && state !== 'saved' && <p className="mt-1 text-sm text-rose-600">{state}</p>}
+      <div className="flex items-center gap-2 pb-1">
+        <Input
+          aria-label={label}
+          value={v}
+          inputMode={inputMode}
+          placeholder={placeholder}
+          enterKeyHint="done"
+          className="min-w-0 flex-1"
+          onChange={(e) => setV(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              save()
+            }
+          }}
+        />
+        {dirty && (
+          <Button disabled={state === 'busy'} onClick={save}>
+            {state === 'busy' ? '保存中' : '保存'}
+          </Button>
+        )}
+      </div>
+      {typeof state === 'object' && <p className="pb-1 text-[13px] text-pay">{state.error}</p>}
     </div>
   )
 }
@@ -62,21 +122,37 @@ function AddWallet({ onAdded }: { onAdded: () => Promise<void> }) {
       setName('')
       await onAdded()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : '追加に失敗しました')
+      setError(e instanceof ApiError ? e.message : '追加できませんでした。もう一度試してください')
     } finally {
       setBusy(false)
     }
   }
   return (
-    <div>
-      <Label>ウォレットを追加</Label>
-      <div className="flex gap-2">
-        <Input value={name} maxLength={30} placeholder="例: Revolut、Wise" onChange={(e) => setName(e.target.value)} />
+    <div className="px-4 py-2">
+      <label htmlFor="new-wallet" className="flex min-h-11 items-center text-[13px] font-semibold text-muted">
+        ウォレットを追加
+      </label>
+      <div className="flex items-center gap-2 pb-1">
+        <Input
+          id="new-wallet"
+          value={name}
+          maxLength={30}
+          placeholder="例: Revolut、Wise"
+          enterKeyHint="done"
+          className="min-w-0 flex-1"
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              void add()
+            }
+          }}
+        />
         <Button variant="secondary" disabled={busy || !name.trim()} onClick={() => void add()}>
           追加
         </Button>
       </div>
-      {error && <p className="mt-1 text-sm text-rose-600">{error}</p>}
+      {error && <p className="pb-1 text-[13px] text-pay">{error}</p>}
     </div>
   )
 }
@@ -89,17 +165,16 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="設定" />
-      <main className="mx-auto max-w-md space-y-4 p-4 pb-28">
+      <main className="mx-auto max-w-md space-y-6 px-4 pb-28 pt-1">
         {loadError && <ErrorBox message={loadError} onRetry={() => void refresh()} />}
 
-        <Card className="space-y-3">
-          <h2 className="font-bold">あなたは誰？（表示の切り替え）</h2>
-          <Segmented value={viewerId} options={members.map((m) => ({ value: m.id, label: m.name }))} onChange={setViewer} />
-          <p className="text-xs text-slate-500">この端末での表示の視点だけを切り替えます。どちらを選んでもすべてのデータを操作できます。</p>
-        </Card>
+        <Section title="表示する人" helper="この端末だけの設定です。">
+          <div className="p-3">
+            <Segmented value={viewerId} options={members.map((m) => ({ value: m.id, label: m.name }))} onChange={setViewer} />
+          </div>
+        </Section>
 
-        <Card className="space-y-4">
-          <h2 className="font-bold">旅行・メンバー</h2>
+        <Section title="旅行とメンバー">
           <SaveRow
             label="旅行名"
             initial={state.trip.name}
@@ -111,7 +186,7 @@ export function SettingsPage() {
           {members.map((m, i) => (
             <SaveRow
               key={m.id}
-              label={`メンバー${i + 1}の名前`}
+              label={`メンバー${i + 1}`}
               initial={m.name}
               onSave={async (name) => {
                 await api.put(`/api/members/${m.id}`, { name })
@@ -119,19 +194,13 @@ export function SettingsPage() {
               }}
             />
           ))}
-        </Card>
+        </Section>
 
-        <Card className="space-y-4">
-          <div>
-            <h2 className="font-bold">カードの暫定為替レート</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              カード請求額が確定するまでの目安です（円 / 外貨1単位）。現金の両替レートとは別です。未設定なら「換算待ち」になります。
-            </p>
-          </div>
+        <Section title="カードの仮レート" helper="請求額が分かるまでの目安（1単位あたりの円）。">
           {(['EUR', 'CZK'] as const).map((c) => (
             <SaveRow
               key={`${c}-${rateOf(c) ?? ''}`}
-              label={`${c}（円）`}
+              label={c}
               initial={rateOf(c) ? rateMicroToInput(rateOf(c)!) : ''}
               placeholder="例: 180.5"
               inputMode="decimal"
@@ -147,21 +216,16 @@ export function SettingsPage() {
               }}
             />
           ))}
-        </Card>
+        </Section>
 
-        <Card className="space-y-4">
-          <div>
-            <h2 className="font-bold">外貨ウォレット</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Revolut・Wise など、名前は自由です。両替の取得先と、支払い方法「ウォレット」で選べます。使用中のウォレットは削除できません。
-            </p>
-          </div>
+        <Section title="外貨ウォレット" helper="使用中のウォレットは削除できません。">
           {state.wallets.map((w) => (
             <SaveRow
               key={w.id}
-              label="ウォレット名"
+              label="名前"
               initial={w.name}
-              clearLabel="このウォレットを削除"
+              clearLabel="削除"
+              danger
               onSave={async (name) => {
                 await api.put(`/api/wallets/${w.id}`, { name })
                 await refresh()
@@ -173,11 +237,10 @@ export function SettingsPage() {
             />
           ))}
           <AddWallet onAdded={refresh} />
-        </Card>
+        </Section>
 
-        <Card className="space-y-3">
-          <h2 className="font-bold">CSVエクスポート</h2>
-          <div className="grid grid-cols-2 gap-2">
+        <Section title="CSV書き出し">
+          <div className="grid grid-cols-2 gap-2 p-3">
             <Button variant="outline" onClick={() => downloadCsv(`tabiwari-expenses-${localDateString()}.csv`, expensesCsv(state, summary))}>
               支出
             </Button>
@@ -185,11 +248,15 @@ export function SettingsPage() {
               両替
             </Button>
           </div>
-        </Card>
+        </Section>
 
-        <Button variant="outline" className="w-full text-rose-600" onClick={() => void logout()}>
+        <button
+          type="button"
+          onClick={() => void logout()}
+          className="flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-surface font-semibold text-pay active:bg-paper"
+        >
           ログアウト
-        </Button>
+        </button>
       </main>
     </>
   )

@@ -56,7 +56,7 @@ export function WalletPicker({
   return (
     <div className="space-y-2">
       {options.length > 0 && (
-        <div className="grid grid-cols-2 gap-2" role="radiogroup">
+        <div className="grid grid-cols-2 gap-1 rounded-[10px] bg-subtle p-1" role="radiogroup">
           {options.map((o) => (
             <button
               key={o.id}
@@ -65,8 +65,8 @@ export function WalletPicker({
               aria-checked={current === o.id}
               onClick={() => onChange(o.id === CASH ? null : o.id)}
               className={cn(
-                'min-h-12 min-w-0 break-words rounded-xl border px-2 text-base font-semibold transition active:scale-[0.98]',
-                current === o.id ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-700',
+                'min-h-11 min-w-0 break-words rounded-[8px] border-b-2 px-1.5 text-[15px] font-semibold transition [word-break:keep-all]',
+                current === o.id ? 'border-rail bg-surface text-ink shadow-sm' : 'border-transparent text-muted active:bg-line/50',
               )}
             >
               {o.label}
@@ -78,10 +78,11 @@ export function WalletPicker({
         <div className="flex gap-2">
           <Input
             aria-label="新しいウォレット名"
-            placeholder="ウォレット名（例: Revolut、Wise）"
+            placeholder="ウォレット名（例: Revolut）"
             maxLength={30}
             value={name}
             autoFocus
+            className="min-w-0 flex-1"
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -95,12 +96,12 @@ export function WalletPicker({
           </Button>
         </div>
       ) : (
-        <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-1 text-sm font-bold text-brand-700">
+        <button type="button" onClick={() => setAdding(true)} className="flex min-h-11 items-center gap-1 whitespace-nowrap text-sm font-bold text-rail">
           <Plus className="h-4 w-4" />
           ウォレットを追加
         </button>
       )}
-      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {error && <p className="text-sm text-pay">{error}</p>}
     </div>
   )
 }

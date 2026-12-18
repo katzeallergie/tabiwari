@@ -23,6 +23,13 @@ export function localDateString(d = new Date()): string {
   return `${y}-${m}-${day}`
 }
 
+/** YYYY-MM-DD → 「12月13日（日）」 */
+export function formatDayLong(s: string): string {
+  const [y, m, d] = s.split('-').map(Number)
+  const wd = ['日', '月', '火', '水', '木', '金', '土'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+  return `${m}月${d}日（${wd}）`
+}
+
 /** YYYY-MM-DD → 「6/1(月)」。Dateのタイムゾーン変換を避けるため UTC で曜日だけ求める */
 export function formatDay(s: string): string {
   const [y, m, d] = s.split('-').map(Number)
