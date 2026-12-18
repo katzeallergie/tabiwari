@@ -55,7 +55,7 @@ openssl rand -base64 48 | pnpm exec wrangler secret put SESSION_SECRET          
 pnpm deploy
 ```
 
-デプロイ後に表示される `https://tabiwari.<アカウント>.workers.dev` を、2人のスマホで開いてください。
+本番は `https://tabiwari.kotcore.dev`（`wrangler.jsonc` の `routes` で設定）。2人のスマホで開いてください。
 iPhone は Safari の共有ボタン →「ホーム画面に追加」。
 
 > `wrangler secret put` は Worker が未デプロイだと確認を求めることがあります。その場合は先に `pnpm deploy`（Secret 未設定でも動作します。ログイン時に「認証設定が未完了」と表示されます）を実行してから Secret を登録してください。

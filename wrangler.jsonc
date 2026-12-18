@@ -2,6 +2,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tabiwari",
   "main": "src/worker/index.ts",
+  "routes": [{ "pattern": "tabiwari.kotcore.dev", "custom_domain": true }],
+  // 旧 URL（*.workers.dev）も当面は残す。移行が済んだら false にする
+  "workers_dev": true,
   "compatibility_date": "2025-12-01",
   "assets": {
     "not_found_handling": "single-page-application",
