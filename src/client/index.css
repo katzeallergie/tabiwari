@@ -20,6 +20,8 @@
   --color-warn: #8a5a00;
   --color-warn-soft: #fbefcb;
   --color-pay-soft: #f6e1db;
+
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 html,
@@ -103,4 +105,143 @@ body {
   right: 16px;
   top: 50%;
   border-top: 2px dashed var(--color-line);
+}
+
+/* ---- モーション ----
+   enter は iOS 風の減速カーブ、exit は短く ease-in。reduce 設定時は上のグローバル規則で実質無効になる。 */
+
+/* シート / ダイアログ（Radix の data-state に連動。exit アニメが終わるまで DOM に残る） */
+.motion-overlay[data-state='open'] {
+  animation: overlay-in 200ms ease-out;
+}
+.motion-overlay[data-state='closed'] {
+  animation: overlay-out 160ms ease-in forwards;
+}
+.motion-sheet[data-state='open'] {
+  animation: sheet-in 280ms var(--ease-ios);
+}
+.motion-sheet[data-state='closed'] {
+  animation: sheet-out 200ms ease-in forwards;
+}
+.motion-dialog[data-state='open'] {
+  animation: dialog-in 180ms var(--ease-ios);
+}
+.motion-dialog[data-state='closed'] {
+  animation: dialog-out 140ms ease-in forwards;
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes overlay-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* 削除された行: 先にフェード+左へ、続けて高さを畳む（grid-template-rows 1fr → 0fr）。
+   border / margin も 0 にして、divide-y・space-y の線や隙間が残らないようにする */
+.collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.collapsible > * {
+  min-height: 0;
+}
+.collapsible[data-leaving='true'] {
+  pointer-events: none;
+  animation: row-leave 240ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.collapsible[data-leaving='true'] > * {
+  overflow: hidden;
+}
+@keyframes row-leave {
+  40% {
+    grid-template-rows: 1fr;
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateX(-12px);
+    border-width: 0;
+    margin-block: 0;
+  }
+}
+
+/* 追加・編集した行の強調（rail-soft → 透明）。新規は軽くフェードインも */
+.animate-row-flash {
+  animation: row-flash 1400ms 150ms ease-out backwards;
+}
+.animate-row-flash[data-created='true'] {
+  animation:
+    row-flash 1400ms 150ms ease-out backwards,
+    row-enter 260ms 100ms var(--ease-ios) backwards;
+}
+@keyframes row-flash {
+  from {
+    background-color: var(--color-rail-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* トースト */
+.toast-in {
+  animation: toast-in 220ms var(--ease-ios);
+}
+.toast-out {
+  animation: toast-out 160ms ease-in forwards;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* 小さなフェードイン（保存しました など、操作の結果が現れるとき） */
+.animate-fade-in {
+  animation: fade-in 180ms ease-out;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
 }

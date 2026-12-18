@@ -3,6 +3,7 @@ import { Route, Router, Switch, useLocation } from 'wouter'
 import { useHashLocation } from 'wouter/use-hash-location'
 import { ErrorBox, Spinner } from '@/components/common'
 import { BottomNav } from '@/components/Nav'
+import { ToastHost } from '@/components/Toast'
 import { useStore } from '@/lib/store'
 import { ExchangesPage } from '@/pages/Exchanges'
 import { ExpenseFormPage } from '@/pages/ExpenseForm'
@@ -29,6 +30,7 @@ export function App() {
   return (
     <Router hook={useHashLocation}>
       <ScrollManager />
+      <ToastHost />
       <Switch>
         <Route path="/expense/new">
           <ExpenseFormPage />

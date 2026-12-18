@@ -4,10 +4,12 @@ import { formatJpy, formatMoney, parseMinor } from '@shared/money'
 import type { Expense } from '@shared/types'
 import { EmptyState, ErrorBox, PageHeader } from '@/components/common'
 import { Button } from '@/components/ui/button'
+import { Collapsible } from '@/components/Collapsible'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
 import { Card } from '@/components/ui/card'
 import { api, ApiError } from '@/lib/api'
 import { useLoaded } from '@/lib/store'
+import { useLeaving } from '@/lib/useLeaving'
 import { cn, formatDayLong, methodLabel } from '@/lib/utils'
 import { pressRowClass, useLongPress } from '@/lib/useLongPress'
 
@@ -41,7 +43,7 @@ function ConfirmRow({
     setError(null)
     try {
       await api.put(`/api/expenses/${expense.id}/confirm`, { confirmedJpy: n, expectedVersion: expense.version })
-      await refresh()
+      // 行を畳んでから refresh する（親が行う）
       onDone()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '保存できませんでした。もう一度試してください')
@@ -122,6 +124,7 @@ function RateRow({ expense: e, onLongPress }: { expense: Expense; onLongPress: (
 export function PendingPage() {
   const [, navigate] = useLocation()
   const [sheet, setSheet] = useState<RowActionTarget | null>(null)
+  const leaving = useLeaving()
   const { state, summary, nameOf, loadError, refresh } = useLoaded()
   const openSheet = (e: Expense) =>
     setSheet(expenseTarget(e, nameOf(e.payerId), methodLabel(e, state.wallets), () => navigate(`/expense/${e.id}`)))
@@ -130,6 +133,7 @@ export function PendingPage() {
     .filter(({ expense: e, conv }) => e.method === 'card' && e.currency !== 'JPY' && conv.status !== 'confirmed')
     .sort((a, b) => a.expense.date.localeCompare(b.expense.date) || a.expense.createdAt.localeCompare(b.expense.createdAt))
   const rateWaiting = summary.views.filter(({ expense: e, conv }) => e.method === 'cash' && conv.status === 'pending')
+  const rateAllLeaving = rateWaiting.length > 0 && rateWaiting.every(({ expense: e }) => leaving.ids.has(e.id))
   const walletWaiting = summary.views
     .filter(({ expense: e, conv }) => e.method === 'wallet' && conv.status === 'pending')
     .sort((a, b) => a.expense.date.localeCompare(b.expense.date) || a.expense.createdAt.localeCompare(b.expense.createdAt))
@@ -138,6 +142,7 @@ export function PendingPage() {
   const focusNext = () => {
     setTimeout(() => listRef.current?.querySelector<HTMLInputElement>('input')?.focus(), 150)
   }
+  const finishCard = (id: string) => void leaving.finish([id]).then(focusNext)
 
   return (
     <>
@@ -153,7 +158,9 @@ export function PendingPage() {
             <>
               <p className="px-1 text-[13px] text-muted">カード明細の請求額（円）を入力します。</p>
               {cardWaiting.map(({ expense, conv }) => (
-                <ConfirmRow key={expense.id} expense={expense} provisionalJpy={conv.status === 'provisional' ? conv.jpy : null} onDone={focusNext} onLongPress={() => openSheet(expense)} />
+                <Collapsible key={expense.id} leaving={leaving.ids.has(expense.id)} onDone={() => finishCard(expense.id)}>
+                  <ConfirmRow expense={expense} provisionalJpy={conv.status === 'provisional' ? conv.jpy : null} onDone={() => leaving.begin(expense.id)} onLongPress={() => openSheet(expense)} />
+                </Collapsible>
               ))}
             </>
           )}
@@ -173,7 +180,9 @@ export function PendingPage() {
                 してください。
               </p>
               {walletWaiting.map(({ expense }) => (
-                <ConfirmRow key={expense.id} expense={expense} provisionalJpy={null} placeholder="実際の円負担額" onDone={focusNext} onLongPress={() => openSheet(expense)} />
+                <Collapsible key={expense.id} leaving={leaving.ids.has(expense.id)} onDone={() => finishCard(expense.id)}>
+                  <ConfirmRow expense={expense} provisionalJpy={null} placeholder="実際の円負担額" onDone={() => leaving.begin(expense.id)} onLongPress={() => openSheet(expense)} />
+                </Collapsible>
               ))}
             </>
           )}
@@ -192,18 +201,30 @@ export function PendingPage() {
                 </Link>
                 すると円に換算されます。
               </p>
-              <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
-                {rateWaiting.map(({ expense: e }) => (
-                  <li key={e.id}>
-                    <RateRow expense={e} onLongPress={() => openSheet(e)} />
-                  </li>
-                ))}
-              </ul>
+              <Collapsible
+                leaving={rateAllLeaving}
+                onDone={() => void leaving.finish(rateWaiting.map(({ expense: e }) => e.id))}
+              >
+                <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+                  {rateWaiting.map(({ expense: e }) => (
+                    <Collapsible as="li" key={e.id} leaving={!rateAllLeaving && leaving.ids.has(e.id)} onDone={() => void leaving.finish([e.id])}>
+                      <RateRow expense={e} onLongPress={() => openSheet(e)} />
+                    </Collapsible>
+                  ))}
+                </ul>
+              </Collapsible>
             </>
           )}
         </section>
       </main>
-      {sheet && <RowActionSheet target={sheet} onClose={() => setSheet(null)} />}
+      <RowActionSheet
+        target={sheet}
+        onClose={() => setSheet(null)}
+        onDeleted={(id) => {
+          setSheet(null)
+          leaving.begin(id)
+        }}
+      />
     </>
   )
 }

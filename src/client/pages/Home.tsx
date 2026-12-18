@@ -5,8 +5,12 @@ import { Link, useLocation } from 'wouter'
 import { settlementMessage } from '@shared/calc'
 import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
+import { Collapsible } from '@/components/Collapsible'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
+import { useMountFlash, useScrollToFlash } from '@/lib/flash'
 import { useLoaded } from '@/lib/store'
+import { useLeaving } from '@/lib/useLeaving'
+import { useTweenedNumber } from '@/lib/useTweenedNumber'
 import { cn, methodLabel } from '@/lib/utils'
 import { pressRowClass, useLongPress } from '@/lib/useLongPress'
 
@@ -17,10 +21,26 @@ function dayHeading(s: string): string {
   return `${m}月${d}日（${wd}）`
 }
 
-function ExpenseRow({ href, onLongPress, children }: { href: string; onLongPress: () => void; children: ReactNode }) {
+function ExpenseRow({
+  href,
+  onLongPress,
+  flash,
+  children,
+}: {
+  href: string
+  onLongPress: () => void
+  flash?: { created: boolean }
+  children: ReactNode
+}) {
   const lp = useLongPress(onLongPress)
   return (
-    <Link href={href} {...lp.props} className={cn('flex min-h-14 items-center gap-3 px-3 py-2.5 active:bg-paper', pressRowClass(lp.pressing))}>
+    <Link
+      href={href}
+      {...lp.props}
+      data-flash-row={flash ? 'true' : undefined}
+      data-created={flash?.created ? 'true' : undefined}
+      className={cn('flex min-h-14 items-center gap-3 px-3 py-2.5 active:bg-paper', pressRowClass(lp.pressing), flash && 'animate-row-flash')}
+    >
       {children}
     </Link>
   )
@@ -29,6 +49,9 @@ function ExpenseRow({ href, onLongPress, children }: { href: string; onLongPress
 export function HomePage() {
   const [, navigate] = useLocation()
   const [sheet, setSheet] = useState<RowActionTarget | null>(null)
+  const leaving = useLeaving()
+  const flash = useMountFlash()
+  useScrollToFlash(flash)
   const { state, summary, viewerId, nameOf, loadError, refresh } = useLoaded()
   const { firm, withProvisional, counts, pendingByCurrency } = summary
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -55,6 +78,8 @@ export function HomePage() {
     counts.provisional > 0 ? `請求待ち${counts.provisional}` : null,
     counts.pending > 0 ? `換算待ち${counts.pending}` : null,
   ].filter(Boolean)
+  const settleAmount = useTweenedNumber(msg.kind === 'none' ? 0 : msg.amount, msg.kind)
+  const totalShown = useTweenedNumber(firm.total)
   const showStub = counts.provisional > 0 || waiting > 0 || pendingText !== ''
 
   return (
@@ -79,7 +104,7 @@ export function HomePage() {
           <div className="py-5 pl-7 pr-5">
             <p className={cn('text-[15px] font-semibold', msgColor)}>{msg.text}</p>
             <p className={cn('mt-1 font-num text-[52px] font-bold leading-none tracking-[-0.01em] tabular-nums', msg.kind === 'none' ? 'text-muted' : 'text-ink')}>
-              {msg.kind === 'none' ? '¥0' : formatJpy(msg.amount)}
+              {msg.kind === 'none' ? '¥0' : formatJpy(settleAmount)}
             </p>
           </div>
           {showStub && (
@@ -116,7 +141,7 @@ export function HomePage() {
         <section aria-label="合計" className="rounded-[14px] border border-line bg-surface p-4">
           <div className="flex items-baseline justify-between gap-3">
             <p className="whitespace-nowrap text-[15px] font-bold">合計</p>
-            <p className="font-num text-2xl font-bold tabular-nums">{formatJpy(firm.total)}</p>
+            <p className="font-num text-2xl font-bold tabular-nums">{formatJpy(totalShown)}</p>
           </div>
           <table className="mt-2 w-full text-sm">
             <thead>
@@ -150,14 +175,22 @@ export function HomePage() {
             <EmptyState title="まだ支出がありません" hint="下の「支出を追加」から登録できます。" />
           ) : (
             <div className="space-y-4">
-              {groups.map((g) => (
-                <div key={g.date}>
+              {groups.map((g) => {
+                const groupLeaving = g.items.every((v) => leaving.ids.has(v.expense.id))
+                return (
+                <Collapsible key={g.date} leaving={groupLeaving} onDone={() => void leaving.finish(g.items.map((v) => v.expense.id))}>
                   <h3 className="mb-1.5 px-1 font-num text-[13px] font-semibold text-muted">{dayHeading(g.date)}</h3>
                   <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
                     {g.items.map(({ expense: e, conv }) => (
-                      <li key={e.id}>
+                      <Collapsible
+                        as="li"
+                        key={e.id}
+                        leaving={!groupLeaving && leaving.ids.has(e.id)}
+                        onDone={() => void leaving.finish([e.id])}
+                      >
                         <ExpenseRow
                           href={`/expense/${e.id}`}
+                          flash={flash?.id === e.id ? { created: flash.created } : undefined}
                           onLongPress={() =>
                             setSheet(expenseTarget(e, nameOf(e.payerId), methodLabel(e, state.wallets), () => navigate(`/expense/${e.id}`)))
                           }
@@ -177,17 +210,25 @@ export function HomePage() {
                             )}
                           </div>
                         </ExpenseRow>
-                      </li>
+                      </Collapsible>
                     ))}
                   </ul>
-                </div>
-              ))}
+                </Collapsible>
+                )
+              })}
             </div>
           )}
         </section>
       </main>
 
-      {sheet && <RowActionSheet target={sheet} onClose={() => setSheet(null)} />}
+      <RowActionSheet
+        target={sheet}
+        onClose={() => setSheet(null)}
+        onDeleted={(id) => {
+          setSheet(null)
+          leaving.begin(id)
+        }}
+      />
 
       <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 safe-bottom">
         <div className="mx-auto max-w-md px-4 pb-3">

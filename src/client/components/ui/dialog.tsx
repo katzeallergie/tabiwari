@@ -18,11 +18,11 @@ export function Sheet({
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-40 bg-ink/40" />
+        <D.Overlay className="motion-overlay fixed inset-0 z-40 bg-ink/40" />
         <D.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
-          className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[20px] bg-surface"
+          className="motion-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[20px] bg-surface"
         >
           <div className="shrink-0 px-5 pb-1 pt-2">
             <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-line" aria-hidden />
@@ -72,10 +72,10 @@ export function ConfirmDialog({
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-[60] bg-ink/50" />
+        <D.Overlay className="motion-overlay fixed inset-0 z-[60] bg-ink/50" />
         <D.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-[70] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-surface p-5 shadow-xl"
+          className="motion-dialog fixed left-1/2 top-1/2 z-[70] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-surface p-5 shadow-xl"
         >
           <D.Title className="text-lg font-bold">{title}</D.Title>
           <p className="mt-2 text-muted">{message}</p>

@@ -58,7 +58,7 @@ function SaveRow({
       <div className="flex min-h-11 items-center justify-between gap-3">
         <span className="min-w-0 truncate text-[13px] font-semibold text-muted">{label}</span>
         {state === 'saved' ? (
-          <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-receive" role="status">
+          <span className="animate-fade-in shrink-0 whitespace-nowrap text-[13px] font-semibold text-receive" role="status">
             保存しました
           </span>
         ) : (

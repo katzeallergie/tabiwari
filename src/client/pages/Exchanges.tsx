@@ -6,14 +6,18 @@ import { formatJpy, formatMoney, formatRate, minorToInput, parseMinor, type Fore
 import { exchangeInputSchema } from '@shared/schemas'
 import type { Exchange } from '@shared/types'
 import { EmptyState, ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { Collapsible } from '@/components/Collapsible'
 import { RowActionSheet, type RowActionTarget } from '@/components/RowActionSheet'
 import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog, Sheet } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
+import { setFlash, takeFlashEntry, useScrollToFlash, type FlashEntry } from '@/lib/flash'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
+import { showToast } from '@/lib/toast'
+import { useLeaving } from '@/lib/useLeaving'
 import { cn, formatDayLong, localDateString } from '@/lib/utils'
 import { pressRowClass, useLongPress } from '@/lib/useLongPress'
 
@@ -29,14 +33,26 @@ interface Form {
   memo: string
 }
 
-function ExchangeRow({ onTap, onLongPress, children }: { onTap: () => void; onLongPress: () => void; children: ReactNode }) {
+function ExchangeRow({
+  onTap,
+  onLongPress,
+  flash,
+  children,
+}: {
+  onTap: () => void
+  onLongPress: () => void
+  flash?: { created: boolean }
+  children: ReactNode
+}) {
   const lp = useLongPress(onLongPress)
   return (
     <button
       type="button"
       onClick={onTap}
       {...lp.props}
-      className={cn('flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-paper', pressRowClass(lp.pressing))}
+      data-flash-row={flash ? 'true' : undefined}
+      data-created={flash?.created ? 'true' : undefined}
+      className={cn('flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-paper', pressRowClass(lp.pressing), flash && 'animate-row-flash')}
     >
       {children}
     </button>
@@ -46,10 +62,21 @@ function ExchangeRow({ onTap, onLongPress, children }: { onTap: () => void; onLo
 export function ExchangesPage() {
   const { state, nameOf, loadError, refresh } = useLoaded()
   const sourceName = (id: string | null) => (id ? (state.wallets.find((w) => w.id === id)?.name ?? 'ウォレット') : '現金')
-  const [editing, setEditing] = useState<Exchange | 'new' | null>(null)
+  // 編集シートは閉じるアニメのため一度開いたらマウントしたままにし、open で開閉する。開くたびに key を変えて作り直す
+  const [editing, setEditing] = useState<{ target: Exchange | 'new'; key: number } | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
   const [sheet, setSheet] = useState<RowActionTarget | null>(null)
+  const [flash, setFlashEntry] = useState<FlashEntry | null>(null)
+  const leaving = useLeaving()
+  useScrollToFlash(flash)
+  const openEditor = (target: Exchange | 'new') => {
+    setEditing((e) => ({ target, key: (e?.key ?? 0) + 1 }))
+    setEditOpen(true)
+  }
   const openSheet = (x: Exchange) =>
     setSheet({
+      id: x.id,
+      deletedMessage: '両替を削除しました',
       title: formatMoney(x.foreignAmount, x.currency),
       summary: (
         <>
@@ -65,7 +92,7 @@ export function ExchangesPage() {
       deletePath: `/api/exchanges/${x.id}?v=${x.version}`,
       onEdit: () => {
         setSheet(null)
-        setEditing(x)
+        openEditor(x)
       },
     })
   const stats = exchangeStats(state.exchanges)
@@ -83,7 +110,7 @@ export function ExchangesPage() {
       <PageHeader
         title="両替"
         right={
-          <Button size="sm" onClick={() => setEditing('new')}>
+          <Button size="sm" onClick={() => openEditor('new')}>
             <Plus className="h-4 w-4" />
             追加
           </Button>
@@ -126,13 +153,19 @@ export function ExchangesPage() {
           <section>
             <h2 className="mb-2 px-1 text-[15px] font-bold">両替履歴</h2>
             <div className="space-y-4">
-              {groups.map((g) => (
-                <div key={g.date}>
+              {groups.map((g) => {
+                const groupLeaving = g.items.every((x) => leaving.ids.has(x.id))
+                return (
+                <Collapsible key={g.date} leaving={groupLeaving} onDone={() => void leaving.finish(g.items.map((x) => x.id))}>
                   <h3 className="mb-1.5 px-1 font-num text-[13px] font-semibold text-muted">{formatDayLong(g.date)}</h3>
                   <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
                     {g.items.map((x) => (
-                      <li key={x.id}>
-                        <ExchangeRow onTap={() => setEditing(x)} onLongPress={() => openSheet(x)}>
+                      <Collapsible as="li" key={x.id} leaving={!groupLeaving && leaving.ids.has(x.id)} onDone={() => void leaving.finish([x.id])}>
+                        <ExchangeRow
+                          onTap={() => openEditor(x)}
+                          onLongPress={() => openSheet(x)}
+                          flash={flash?.id === x.id ? { created: flash.created } : undefined}
+                        >
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-num text-base font-semibold tabular-nums">{formatMoney(x.foreignAmount, x.currency)}</p>
                             <p className="flex min-w-0 gap-2 text-[13px] text-muted">
@@ -148,18 +181,40 @@ export function ExchangesPage() {
                             </p>
                           </div>
                         </ExchangeRow>
-                      </li>
+                      </Collapsible>
                     ))}
                   </ul>
-                </div>
-              ))}
+                </Collapsible>
+                )
+              })}
             </div>
           </section>
         )}
       </main>
 
-      {sheet && <RowActionSheet target={sheet} onClose={() => setSheet(null)} />}
-      {editing && <ExchangeSheet key={editing === 'new' ? 'new' : editing.id} target={editing} onClose={() => setEditing(null)} />}
+      <RowActionSheet
+        target={sheet}
+        onClose={() => setSheet(null)}
+        onDeleted={(id) => {
+          setSheet(null)
+          leaving.begin(id)
+        }}
+      />
+      {editing && (
+        <ExchangeSheet
+          key={editing.key}
+          target={editing.target}
+          open={editOpen}
+          onClose={(saved) => {
+            setEditOpen(false)
+            if (saved) setFlashEntry(takeFlashEntry())
+          }}
+          onDeleted={(id) => {
+            setEditOpen(false)
+            leaving.begin(id)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -189,7 +244,18 @@ function initialFor(x: Exchange | undefined, viewerId: string): Form {
   }
 }
 
-function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose: () => void }) {
+function ExchangeSheet({
+  target,
+  open,
+  onClose,
+  onDeleted,
+}: {
+  target: Exchange | 'new'
+  open: boolean
+  /** saved: 保存して閉じたとき true（直前に setFlash 済み） */
+  onClose: (saved?: boolean) => void
+  onDeleted: (id: string) => void
+}) {
   const { state, viewerId, refresh } = useLoaded()
   const existing = target === 'new' ? undefined : target
   const draft = useDraft<Form>('tabiwari.draft.exchange', () => initialFor(existing, viewerId), !existing)
@@ -231,8 +297,10 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
       else await api.post('/api/exchanges', parsed.data)
       prefs.setExchangeCurrency(f.currency)
       draft.clear()
+      // 先にシートを閉じ、行が現れるタイミングで強調が始まるようにする
+      setFlash(f.id, !existing)
+      onClose(true)
       await refresh()
-      onClose()
     } catch (e) {
       const err = e instanceof ApiError ? e : null
       setError({ message: err?.message ?? '保存できませんでした。もう一度試してください', conflict: err?.code === 'CONFLICT' })
@@ -246,8 +314,9 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
     setSaving(true)
     try {
       await api.del(`/api/exchanges/${existing.id}?v=${existing.version}`)
-      await refresh()
-      onClose()
+      showToast('両替を削除しました')
+      setConfirmDelete(false)
+      onDeleted(existing.id)
     } catch (e) {
       setConfirmDelete(false)
       const err = e instanceof ApiError ? e : null
@@ -263,7 +332,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
         <div>
           <ErrorBox message={error.message} />
           {error.conflict && (
-            <Button variant="outline" className="mt-2 w-full" onClick={() => void refresh().then(onClose)}>
+            <Button variant="outline" className="mt-2 w-full" onClick={() => void refresh().then(() => onClose())}>
               最新の内容を読み込んで閉じる
             </Button>
           )}
@@ -281,7 +350,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
   )
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()} title={existing ? '両替を編集' : '両替を追加'} footer={footer}>
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()} title={existing ? '両替を編集' : '両替を追加'} footer={footer}>
       <div className="space-y-4">
         <div>
           <Label>通貨</Label>

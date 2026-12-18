@@ -7,9 +7,14 @@ import { formatMoney } from '@shared/money'
 import type { Expense } from '@shared/types'
 import { api, ApiError } from '@/lib/api'
 import { useLoaded } from '@/lib/store'
+import { deletedExpenseMessage, showToast } from '@/lib/toast'
 import { formatDayLong } from '@/lib/utils'
 
 export interface RowActionTarget {
+  /** 削除後に畳む行の ID */
+  id: string
+  /** 削除成功時のトースト文言 */
+  deletedMessage: string
   /** 表示タイトル（空なら「名称なし」） */
   title: string
   /** 金額・日付・支払者などの要約 */
@@ -19,20 +24,41 @@ export interface RowActionTarget {
   onEdit: () => void
 }
 
-/** 長押しで開く、行の削除/編集アクションシート。長押し+このシートが削除の確認を兼ねる。 */
-export function RowActionSheet({ target, onClose }: { target: RowActionTarget; onClose: () => void }) {
+/**
+ * 長押しで開く、行の削除/編集アクションシート。長押し+このシートが削除の確認を兼ねる。
+ * 常にマウントしておき、target が null の間は閉じる。閉じるアニメ中も内容を保てるよう最後の target を覚える。
+ * 削除成功時は閉じて onDeleted を呼ぶ（行を畳んでから refresh するのは親の役目）。
+ */
+export function RowActionSheet({
+  target,
+  onClose,
+  onDeleted,
+}: {
+  target: RowActionTarget | null
+  onClose: () => void
+  onDeleted: (id: string) => void
+}) {
   const { refresh } = useLoaded()
+  const [shown, setShown] = useState<RowActionTarget | null>(target)
   const [busy, setBusy] = useState<boolean>(false)
   const [error, setError] = useState<{ message: string; conflict: boolean } | null>(null)
 
-  async function remove(): Promise<void> {
+  // 新しい target が来たら表示内容を差し替えて状態を戻す（閉じるときは直前の内容を残す）
+  if (target && target !== shown) {
+    setShown(target)
+    setBusy(false)
+    setError(null)
+  }
+  if (!shown) return null
+
+  async function remove(t: RowActionTarget): Promise<void> {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      await api.del(target.deletePath)
-      await refresh()
-      onClose()
+      await api.del(t.deletePath)
+      showToast(t.deletedMessage)
+      onDeleted(t.id)
     } catch (e) {
       const err = e instanceof ApiError ? e : null
       setError({ message: err?.message ?? '削除できませんでした。もう一度試してください', conflict: err?.code === 'CONFLICT' })
@@ -42,19 +68,19 @@ export function RowActionSheet({ target, onClose }: { target: RowActionTarget; o
 
   const footer = (
     <div className="space-y-2">
-      <Button variant="destructive" size="lg" className="w-full" disabled={busy} onClick={() => void remove()}>
+      <Button variant="destructive" size="lg" className="w-full" disabled={busy} onClick={() => void remove(shown)}>
         {busy ? '削除中…' : '削除する'}
       </Button>
-      <Button variant="outline" size="lg" className="w-full" disabled={busy} onClick={target.onEdit}>
+      <Button variant="outline" size="lg" className="w-full" disabled={busy} onClick={shown.onEdit}>
         編集する
       </Button>
     </div>
   )
 
   return (
-    <Sheet open onOpenChange={(o) => !o && !busy && onClose()} title={target.title || '名称なし'} footer={footer}>
+    <Sheet open={target !== null} onOpenChange={(o) => !o && !busy && onClose()} title={shown.title || '名称なし'} footer={footer}>
       <div className="space-y-3">
-        <div className="space-y-1">{target.summary}</div>
+        <div className="space-y-1">{shown.summary}</div>
         {error && (
           <div>
             <ErrorBox message={error.message} />
@@ -73,6 +99,8 @@ export function RowActionSheet({ target, onClose }: { target: RowActionTarget; o
 /** 支出行用のシート内容。金額 / 日付 / 支払者・方法を並べる */
 export function expenseTarget(e: Expense, payerName: string, method: string, onEdit: () => void): RowActionTarget {
   return {
+    id: e.id,
+    deletedMessage: deletedExpenseMessage(e.title),
     title: e.title,
     summary: (
       <>

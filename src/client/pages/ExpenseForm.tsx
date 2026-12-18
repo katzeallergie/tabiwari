@@ -11,8 +11,10 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
+import { setFlash } from '@/lib/flash'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
+import { deletedExpenseMessage, showToast } from '@/lib/toast'
 import { localDateString } from '@/lib/utils'
 
 interface Form {
@@ -193,6 +195,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       prefs.setMethod(form.method)
       if (isWallet) prefs.setWallet(form.walletId)
       draft.clear()
+      setFlash(form.id, !existing)
       await refresh()
       navigate('/')
     } catch (e) {
@@ -210,6 +213,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       await api.del(`/api/expenses/${existing.id}?v=${baseVersion}`)
       await refresh()
       navigate('/')
+      showToast(deletedExpenseMessage(existing.title))
     } catch (e) {
       setConfirmDelete(false)
       const err = e instanceof ApiError ? e : null
