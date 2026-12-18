@@ -1,4 +1,5 @@
-import { Route, Router, Switch } from 'wouter'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Route, Router, Switch, useLocation } from 'wouter'
 import { useHashLocation } from 'wouter/use-hash-location'
 import { ErrorBox, Spinner } from '@/components/common'
 import { BottomNav } from '@/components/Nav'
@@ -27,6 +28,7 @@ export function App() {
 
   return (
     <Router hook={useHashLocation}>
+      <ScrollManager />
       <Switch>
         <Route path="/expense/new">
           <ExpenseFormPage />
@@ -53,4 +55,29 @@ function Shell({ pendingCount }: { pendingCount: number }) {
       <BottomNav pendingCount={pendingCount} />
     </>
   )
+}
+
+/**
+ * 画面切り替え時のスクロール位置を管理する。
+ * 支出の追加・編集は常に先頭から、一覧系の画面は離れたときの位置に戻す。
+ */
+function ScrollManager() {
+  const [loc] = useLocation()
+  const positions = useRef(new Map<string, number>())
+  const current = useRef(loc)
+
+  useEffect(() => {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+    const onScroll = () => positions.current.set(current.current, window.scrollY)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useLayoutEffect(() => {
+    current.current = loc
+    const saved = loc.startsWith('/expense') ? 0 : (positions.current.get(loc) ?? 0)
+    window.scrollTo(0, saved)
+  }, [loc])
+
+  return null
 }
