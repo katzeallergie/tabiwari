@@ -1,10 +1,14 @@
 import { Plus } from 'lucide-react'
-import { Link } from 'wouter'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link, useLocation } from 'wouter'
 import { settlementMessage } from '@shared/calc'
 import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
+import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
 import { useLoaded } from '@/lib/store'
 import { cn, methodLabel } from '@/lib/utils'
+import { pressRowClass, useLongPress } from '@/lib/useLongPress'
 
 /** YYYY-MM-DD → 「12月13日（日）」 */
 function dayHeading(s: string): string {
@@ -13,7 +17,18 @@ function dayHeading(s: string): string {
   return `${m}月${d}日（${wd}）`
 }
 
+function ExpenseRow({ href, onLongPress, children }: { href: string; onLongPress: () => void; children: ReactNode }) {
+  const lp = useLongPress(onLongPress)
+  return (
+    <Link href={href} {...lp.props} className={cn('flex min-h-14 items-center gap-3 px-3 py-2.5 active:bg-paper', pressRowClass(lp.pressing))}>
+      {children}
+    </Link>
+  )
+}
+
 export function HomePage() {
+  const [, navigate] = useLocation()
+  const [sheet, setSheet] = useState<RowActionTarget | null>(null)
   const { state, summary, viewerId, nameOf, loadError, refresh } = useLoaded()
   const { firm, withProvisional, counts, pendingByCurrency } = summary
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -141,7 +156,12 @@ export function HomePage() {
                   <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
                     {g.items.map(({ expense: e, conv }) => (
                       <li key={e.id}>
-                        <Link href={`/expense/${e.id}`} className="flex min-h-14 items-center gap-3 px-3 py-2.5 active:bg-paper">
+                        <ExpenseRow
+                          href={`/expense/${e.id}`}
+                          onLongPress={() =>
+                            setSheet(expenseTarget(e, nameOf(e.payerId), methodLabel(e, state.wallets), () => navigate(`/expense/${e.id}`)))
+                          }
+                        >
                           <Avatar name={nameOf(e.payerId)} index={indexOf(e.payerId)} />
                           <div className="min-w-0 flex-1">
                             <p className={cn('truncate text-[15px] font-semibold', !e.title && 'text-muted')}>{e.title || '名称なし'}</p>
@@ -156,7 +176,7 @@ export function HomePage() {
                               </p>
                             )}
                           </div>
-                        </Link>
+                        </ExpenseRow>
                       </li>
                     ))}
                   </ul>
@@ -166,6 +186,8 @@ export function HomePage() {
           )}
         </section>
       </main>
+
+      {sheet && <RowActionSheet target={sheet} onClose={() => setSheet(null)} />}
 
       <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 safe-bottom">
         <div className="mx-auto max-w-md px-4 pb-3">

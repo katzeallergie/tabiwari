@@ -1,10 +1,12 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { exchangeStats } from '@shared/calc'
 import { formatJpy, formatMoney, formatRate, minorToInput, parseMinor, type ForeignCurrency } from '@shared/money'
 import { exchangeInputSchema } from '@shared/schemas'
 import type { Exchange } from '@shared/types'
 import { EmptyState, ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { RowActionSheet, type RowActionTarget } from '@/components/RowActionSheet'
 import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog, Sheet } from '@/components/ui/dialog'
@@ -13,6 +15,7 @@ import { api, ApiError } from '@/lib/api'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
 import { cn, formatDayLong, localDateString } from '@/lib/utils'
+import { pressRowClass, useLongPress } from '@/lib/useLongPress'
 
 interface Form {
   id: string
@@ -26,10 +29,45 @@ interface Form {
   memo: string
 }
 
+function ExchangeRow({ onTap, onLongPress, children }: { onTap: () => void; onLongPress: () => void; children: ReactNode }) {
+  const lp = useLongPress(onLongPress)
+  return (
+    <button
+      type="button"
+      onClick={onTap}
+      {...lp.props}
+      className={cn('flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-paper', pressRowClass(lp.pressing))}
+    >
+      {children}
+    </button>
+  )
+}
+
 export function ExchangesPage() {
   const { state, nameOf, loadError, refresh } = useLoaded()
   const sourceName = (id: string | null) => (id ? (state.wallets.find((w) => w.id === id)?.name ?? 'ウォレット') : '現金')
   const [editing, setEditing] = useState<Exchange | 'new' | null>(null)
+  const [sheet, setSheet] = useState<RowActionTarget | null>(null)
+  const openSheet = (x: Exchange) =>
+    setSheet({
+      title: formatMoney(x.foreignAmount, x.currency),
+      summary: (
+        <>
+          <p className="font-num text-2xl font-bold tabular-nums">{formatJpy(x.jpyPaid)}</p>
+          <p className="text-[13px] text-muted">
+            <span className="font-num tabular-nums">{formatDayLong(x.date)}</span>・{nameOf(x.ownerId)}・{sourceName(x.sourceWalletId)}・
+            <span className="font-num tabular-nums">
+              ¥{formatRate(x.jpyPaid, x.foreignAmount)}/{x.currency}
+            </span>
+          </p>
+        </>
+      ),
+      deletePath: `/api/exchanges/${x.id}?v=${x.version}`,
+      onEdit: () => {
+        setSheet(null)
+        setEditing(x)
+      },
+    })
   const stats = exchangeStats(state.exchanges)
   const list = [...state.exchanges].sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)))
   const groups: { date: string; items: Exchange[] }[] = []
@@ -94,11 +132,7 @@ export function ExchangesPage() {
                   <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
                     {g.items.map((x) => (
                       <li key={x.id}>
-                        <button
-                          type="button"
-                          onClick={() => setEditing(x)}
-                          className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-paper"
-                        >
+                        <ExchangeRow onTap={() => setEditing(x)} onLongPress={() => openSheet(x)}>
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-num text-base font-semibold tabular-nums">{formatMoney(x.foreignAmount, x.currency)}</p>
                             <p className="flex min-w-0 gap-2 text-[13px] text-muted">
@@ -113,7 +147,7 @@ export function ExchangesPage() {
                               ¥{formatRate(x.jpyPaid, x.foreignAmount)}/{x.currency}
                             </p>
                           </div>
-                        </button>
+                        </ExchangeRow>
                       </li>
                     ))}
                   </ul>
@@ -124,6 +158,7 @@ export function ExchangesPage() {
         )}
       </main>
 
+      {sheet && <RowActionSheet target={sheet} onClose={() => setSheet(null)} />}
       {editing && <ExchangeSheet key={editing === 'new' ? 'new' : editing.id} target={editing} onClose={() => setEditing(null)} />}
     </>
   )
