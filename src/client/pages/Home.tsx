@@ -86,6 +86,7 @@ export function HomePage() {
     <>
       <PageHeader
         title={state.trip.name}
+        back={<img src="/logo.png?v=2" alt="" width={32} height={32} className="-ml-0.5 aspect-square h-8 w-8 shrink-0" />}
         right={
           <Link
             href="/settings"
