@@ -7,6 +7,7 @@ const K = {
   currency: 'tabiwari.lastCurrency',
   method: 'tabiwari.lastMethod',
   exchangeCurrency: 'tabiwari.lastExchangeCurrency',
+  wallet: 'tabiwari.lastWallet',
 }
 
 function read(key: string): string | null {
@@ -33,7 +34,12 @@ export const prefs = {
     return v === 'EUR' || v === 'CZK' || v === 'JPY' ? v : 'EUR'
   },
   setCurrency: (c: Currency) => write(K.currency, c),
-  getMethod: (): PayMethod => (read(K.method) === 'cash' ? 'cash' : 'card'),
+  getMethod: (): PayMethod => {
+    const v = read(K.method)
+    return v === 'cash' || v === 'wallet' ? v : 'card'
+  },
+  getWallet: () => read(K.wallet),
+  setWallet: (id: string) => write(K.wallet, id),
   setMethod: (m: PayMethod) => write(K.method, m),
   getExchangeCurrency: (): 'EUR' | 'CZK' => (read(K.exchangeCurrency) === 'CZK' ? 'CZK' : 'EUR'),
   setExchangeCurrency: (c: 'EUR' | 'CZK') => write(K.exchangeCurrency, c),

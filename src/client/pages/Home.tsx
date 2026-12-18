@@ -5,7 +5,7 @@ import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
 import { Card } from '@/components/ui/card'
 import { useLoaded, useStore } from '@/lib/store'
-import { cn, formatDay } from '@/lib/utils'
+import { cn, formatDay, methodLabel } from '@/lib/utils'
 
 function SettlementBlock({ s, viewerId, label, tone }: { s: Settlement; viewerId: string; label: string; tone: 'main' | 'sub' }) {
   const { nameOf } = useStore()
@@ -75,7 +75,7 @@ export function HomePage() {
             summary.views.length > 0 && <p className="text-sm font-semibold text-emerald-700">未確定・換算待ちはありません</p>
           )}
           {counts.cash > 0 && (
-            <p className="text-xs text-slate-500">現金支出の円換算は、両替履歴を追加・変更すると変わります。</p>
+            <p className="text-xs text-slate-500">現金・ウォレット払いの円換算は、両替履歴を追加・変更すると変わります。</p>
           )}
         </Card>
 
@@ -122,7 +122,7 @@ export function HomePage() {
                     <div className="min-w-0 flex-1">
                       <p className={cn('truncate font-semibold', !e.title && 'text-slate-400')}>{e.title || '名称未入力'}</p>
                       <p className="truncate text-xs text-slate-500">
-                        {formatDay(e.date)} · {nameOf(e.payerId)} · {e.method === 'card' ? 'カード' : '現金'}
+                        {formatDay(e.date)} · {nameOf(e.payerId)} · {methodLabel(e, state.wallets)}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">

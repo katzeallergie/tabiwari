@@ -6,6 +6,7 @@ import { decimals, minorToInput, parseMinor, SYMBOL, type Currency } from '@shar
 import { expenseInputSchema } from '@shared/schemas'
 import type { Expense, PayMethod } from '@shared/types'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
@@ -20,6 +21,7 @@ interface Form {
   currency: Currency
   payerId: string
   method: PayMethod
+  walletId: string
   title: string
   preset: SharePreset
   date: string
@@ -51,7 +53,17 @@ function BackLink() {
   )
 }
 
-function initialFor(existing: Expense | undefined, viewerId: string, members: ReturnType<typeof useLoaded>['state']['members']): Form {
+function defaultWalletId(wallets: { id: string }[]): string {
+  const last = prefs.getWallet()
+  return wallets.find((w) => w.id === last)?.id ?? wallets[0]?.id ?? ''
+}
+
+function initialFor(
+  existing: Expense | undefined,
+  viewerId: string,
+  state: ReturnType<typeof useLoaded>['state'],
+): Form {
+  const members = state.members
   if (existing) {
     return {
       id: existing.id,
@@ -59,6 +71,7 @@ function initialFor(existing: Expense | undefined, viewerId: string, members: Re
       currency: existing.currency,
       payerId: existing.payerId,
       method: existing.method,
+      walletId: existing.walletId ?? defaultWalletId(state.wallets),
       title: existing.title,
       preset: detectPreset(existing.shares, members) ?? '50:50',
       date: existing.date,
@@ -71,6 +84,7 @@ function initialFor(existing: Expense | undefined, viewerId: string, members: Re
     currency: prefs.getCurrency(),
     payerId: viewerId,
     method: prefs.getMethod(),
+    walletId: defaultWalletId(state.wallets),
     title: '',
     preset: '50:50',
     date: localDateString(),
@@ -86,7 +100,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
   const [baseVersion, setBaseVersion] = useState(existing?.version ?? 0)
   const [original, setOriginal] = useState(existing)
 
-  const draft = useDraft<Form>('tabiwari.draft.expense', () => initialFor(existing, viewerId, members), !existing)
+  const draft = useDraft<Form>('tabiwari.draft.expense', () => initialFor(existing, viewerId, state), !existing)
   const form = draft.value
   const set = (patch: Partial<Form>) => draft.setValue((f) => ({ ...f, ...patch }))
 
@@ -96,7 +110,9 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
   const amountRef = useRef<HTMLInputElement>(null)
 
   const amountMinor = parseMinor(form.amount, form.currency)
-  const canConfirm = form.method === 'card' && form.currency !== 'JPY'
+  const isWallet = form.method === 'wallet'
+  // 確定日本円額: カードは請求額、ウォレットは決済時に自動両替された実際の円負担額
+  const canConfirm = (form.method === 'card' || isWallet) && form.currency !== 'JPY'
   const confirmedJpy = form.confirmed.trim() === '' ? null : parseMinor(form.confirmed, 'JPY')
 
   // 金額・通貨・支払者・支払い方法を変えたのに古い確定額が残っている状態
@@ -127,7 +143,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
     if (latest) {
       setBaseVersion(latest.version)
       setOriginal(latest)
-      draft.setValue(initialFor(latest, viewerId, members))
+      draft.setValue(initialFor(latest, viewerId, state))
     }
   }
 
@@ -147,12 +163,17 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       setError({ message: '金額などを変更したため、確定日本円金額の再入力が必要です（空欄にすると請求額待ちに戻ります）' })
       return
     }
+    if (isWallet && !form.walletId) {
+      setError({ message: '外貨ウォレットを選択（または追加）してください' })
+      return
+    }
     const payload = {
       id: form.id,
       payerId: form.payerId,
       date: form.date,
       title: form.title.trim(),
       method: form.method,
+      walletId: isWallet ? form.walletId : null,
       currency: form.currency,
       amount: amountMinor,
       confirmedJpy: canConfirm ? confirmedJpy : null,
@@ -170,6 +191,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       else await api.post('/api/expenses', parsed.data)
       prefs.setCurrency(form.currency)
       prefs.setMethod(form.method)
+      if (isWallet) prefs.setWallet(form.walletId)
       draft.clear()
       await refresh()
       navigate('/')
@@ -267,12 +289,20 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
           <Segmented
             value={form.method}
             options={[
-              { value: 'card', label: 'クレジットカード' },
+              { value: 'card', label: 'カード' },
               { value: 'cash', label: '現金' },
+              { value: 'wallet', label: 'ウォレット' },
             ]}
-            onChange={(method) => set({ method })}
+            onChange={(method) => set({ method, walletId: form.walletId || defaultWalletId(state.wallets) })}
           />
         </div>
+
+        {isWallet && (
+          <div>
+            <Label>外貨ウォレット</Label>
+            <WalletPicker includeCash={false} value={form.walletId || null} onChange={(id) => set({ walletId: id ?? '' })} />
+          </div>
+        )}
 
         <div>
           <Label>支払者</Label>
@@ -300,11 +330,13 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
 
         {canConfirm && (
           <div>
-            <Label htmlFor="confirmed">確定日本円金額（カード請求額・分かれば）</Label>
+            <Label htmlFor="confirmed">
+              {isWallet ? '実際の円負担額（決済時に自動両替された場合）' : '確定日本円金額（カード請求額・分かれば）'}
+            </Label>
             <Input
               id="confirmed"
               inputMode="numeric"
-              placeholder="未入力なら「請求額待ち」"
+              placeholder={isWallet ? '未入力なら両替レートで換算' : '未入力なら「請求額待ち」'}
               value={form.confirmed}
               onChange={(e) => set({ confirmed: e.target.value })}
             />
@@ -320,12 +352,18 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
         )}
         {!canConfirm && existing?.confirmedJpy != null && (
           <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            この支払い方法では確定日本円金額は使われません。保存すると確定額（¥{existing.confirmedJpy.toLocaleString('ja-JP')}）は破棄されます。
+            この支払い方法・通貨では確定日本円金額は使われません。保存すると確定額（¥{existing.confirmedJpy.toLocaleString('ja-JP')}）は破棄されます。
           </p>
         )}
         {form.method === 'cash' && form.currency !== 'JPY' && (
           <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
-            {nameOf(form.payerId)}の両替履歴（{form.currency}）の加重平均レートで円換算します。
+            {nameOf(form.payerId)}の現金の両替履歴（{form.currency}）の加重平均レートで円換算します。
+          </p>
+        )}
+        {isWallet && form.currency !== 'JPY' && (
+          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
+            事前に両替した残高から払った場合は、{nameOf(form.payerId)}の「{state.wallets.find((w) => w.id === form.walletId)?.name ?? 'ウォレット'}」の両替履歴（{form.currency}）の加重平均レートで円換算します。
+            決済時に自動両替された場合は、実際の円負担額を入力するとそちらを優先します。
           </p>
         )}
 

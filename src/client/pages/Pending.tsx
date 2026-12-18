@@ -9,7 +9,17 @@ import { api, ApiError } from '@/lib/api'
 import { useLoaded } from '@/lib/store'
 import { formatDay } from '@/lib/utils'
 
-function ConfirmRow({ expense, provisionalJpy, onDone }: { expense: Expense; provisionalJpy: number | null; onDone: () => void }) {
+function ConfirmRow({
+  expense,
+  provisionalJpy,
+  placeholder = '請求額（円）',
+  onDone,
+}: {
+  expense: Expense
+  provisionalJpy: number | null
+  placeholder?: string
+  onDone: () => void
+}) {
   const { nameOf, refresh } = useLoaded()
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
@@ -60,8 +70,8 @@ function ConfirmRow({ expense, provisionalJpy, onDone }: { expense: Expense; pro
         <input
           inputMode="numeric"
           enterKeyHint="done"
-          aria-label={`${expense.title || '名称未入力'}の請求額（円）`}
-          placeholder="請求額（円）"
+          aria-label={`${expense.title || '名称未入力'}の${placeholder}`}
+          placeholder={placeholder}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           className="h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-lg tabular-nums focus:border-brand-500 focus:outline-2 focus:outline-brand-500/30"
@@ -82,6 +92,9 @@ export function PendingPage() {
     .filter(({ expense: e, conv }) => e.method === 'card' && e.currency !== 'JPY' && conv.status !== 'confirmed')
     .sort((a, b) => a.expense.date.localeCompare(b.expense.date) || a.expense.createdAt.localeCompare(b.expense.createdAt))
   const rateWaiting = summary.views.filter(({ expense: e, conv }) => e.method === 'cash' && conv.status === 'pending')
+  const walletWaiting = summary.views
+    .filter(({ expense: e, conv }) => e.method === 'wallet' && conv.status === 'pending')
+    .sort((a, b) => a.expense.date.localeCompare(b.expense.date) || a.expense.createdAt.localeCompare(b.expense.createdAt))
 
   // 連続入力: 確定したら次の入力欄にフォーカスを移す
   const focusNext = () => {
@@ -103,6 +116,25 @@ export function PendingPage() {
               <p className="px-1 text-xs text-slate-500">カード明細を見ながら、請求された日本円を入力してください。利用日の古い順です。</p>
               {cardWaiting.map(({ expense, conv }) => (
                 <ConfirmRow key={expense.id} expense={expense} provisionalJpy={conv.status === 'provisional' ? conv.jpy : null} onDone={focusNext} />
+              ))}
+            </>
+          )}
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="px-1 text-sm font-bold text-slate-500">外貨ウォレット払い 換算待ち（{walletWaiting.length}件）</h2>
+          {walletWaiting.length === 0 ? (
+            <EmptyState title="換算待ちのウォレット払いはありません" />
+          ) : (
+            <>
+              <p className="px-1 text-xs text-slate-500">
+                決済時に自動両替された場合は、実際の円負担額を入力してください。事前に両替した残高から払った場合は、そのウォレットの両替履歴を登録すると自動で換算されます。
+                <Link href="/exchanges" className="ml-1 font-bold text-brand-700 underline">
+                  両替を登録
+                </Link>
+              </p>
+              {walletWaiting.map(({ expense }) => (
+                <ConfirmRow key={expense.id} expense={expense} provisionalJpy={null} placeholder="実際の円負担額" onDone={focusNext} />
               ))}
             </>
           )}

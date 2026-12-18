@@ -19,7 +19,7 @@ export function expensesCsv(state: AppState, summary: Summary): string {
   const nameOf = (id: string) => state.members.find((m) => m.id === id)?.name ?? ''
   const ordered = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
   const rows: (string | number | null)[][] = [
-    ['支払い日', '内容', '支払者', '支払い方法', '通貨', '現地金額', '日本円換算額', '確定カード請求額', '負担割合', 'ステータス'],
+    ['支払い日', '内容', '支払者', '支払い方法', 'ウォレット名', '通貨', '現地金額', '日本円換算額', '確定日本円額（カード請求額・ウォレットの実額）', '負担割合', 'ステータス'],
   ]
   for (const { expense: e, conv } of summary.views) {
     const shareText = ordered.map((m) => `${m.name} ${e.shares[m.id] ?? 0}%`).join(' / ')
@@ -27,7 +27,8 @@ export function expensesCsv(state: AppState, summary: Summary): string {
       e.date,
       e.title || '名称未入力',
       nameOf(e.payerId),
-      e.method === 'card' ? 'クレジットカード' : '現金',
+      e.method === 'card' ? 'クレジットカード' : e.method === 'cash' ? '現金' : '外貨ウォレット',
+      e.method === 'wallet' ? (state.wallets.find((w) => w.id === e.walletId)?.name ?? '') : '',
       e.currency,
       minorToInput(e.amount, e.currency),
       conv.jpy,
@@ -42,10 +43,10 @@ export function expensesCsv(state: AppState, summary: Summary): string {
 export function exchangesCsv(state: AppState): string {
   const nameOf = (id: string) => state.members.find((m) => m.id === id)?.name ?? ''
   const rows: (string | number | null)[][] = [
-    ['両替日', '現金の所有者', '通貨', '支払った日本円', '受け取った外貨', '実質レート(円/外貨)', 'メモ'],
+    ['両替日', '所有者', '取得先', '通貨', '支払った日本円', '受け取った外貨', '実質レート(円/外貨)', 'メモ'],
   ]
   for (const x of state.exchanges) {
-    rows.push([x.date, nameOf(x.ownerId), x.currency, x.jpyPaid, minorToInput(x.foreignAmount, x.currency), formatRate(x.jpyPaid, x.foreignAmount).replace(/,/g, ''), x.memo])
+    rows.push([x.date, nameOf(x.ownerId), x.sourceWalletId ? (state.wallets.find((w) => w.id === x.sourceWalletId)?.name ?? '') : '現金', x.currency, x.jpyPaid, minorToInput(x.foreignAmount, x.currency), formatRate(x.jpyPaid, x.foreignAmount).replace(/,/g, ''), x.memo])
   }
   return toCsv(rows)
 }

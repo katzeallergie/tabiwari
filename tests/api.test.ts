@@ -10,6 +10,21 @@ const B = '00000000-0000-4000-8000-0000000000a2'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
 
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql']
+
+/** コメント行を除いて文ごとに実行する（マイグレーションは文字列リテラル内に ; を含まない） */
+async function applyMigration(db: { prepare(q: string): { run(): Promise<unknown> } }, file: string) {
+  const sql = readFileSync(path.join(import.meta.dirname, '../migrations', file), 'utf8')
+  const stmts = sql
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  for (const s of stmts) await db.prepare(s).run()
+}
+
 let mf: Miniflare
 let env: Env
 const app = createApp()
@@ -20,6 +35,7 @@ async function reset() {
     db.prepare('DELETE FROM expenses'),
     db.prepare('DELETE FROM currency_exchanges'),
     db.prepare('DELETE FROM exchange_rate_settings'),
+    db.prepare('DELETE FROM wallets'),
   ])
 }
 
@@ -30,16 +46,7 @@ beforeAll(async () => {
     d1Databases: { DB: 'test-db' },
   })
   const db = await mf.getD1Database('DB')
-  const sql = readFileSync(path.join(import.meta.dirname, '../migrations/0001_init.sql'), 'utf8')
-  // コメント行を除いて文ごとに実行
-  const stmts = sql
-    .split('\n')
-    .filter((l) => !l.trim().startsWith('--'))
-    .join('\n')
-    .split(';')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  for (const s of stmts) await db.prepare(s).run()
+  for (const file of MIGRATIONS) await applyMigration(db, file)
   env = { DB: db as unknown as D1Database, PASSCODE: PASS, SESSION_SECRET: SECRET }
 })
 
@@ -102,6 +109,9 @@ describe('認証', () => {
       ['PUT', '/api/trip'],
       ['PUT', `/api/members/${A}`],
       ['PUT', '/api/rates/EUR'],
+      ['POST', '/api/wallets'],
+      ['PUT', `/api/wallets/${crypto.randomUUID()}`],
+      ['DELETE', `/api/wallets/${crypto.randomUUID()}`],
     ]
     for (const [m, p] of targets) {
       const res = await app.request(`${BASE}${p}`, { method: m, headers: H, body: m === 'GET' || m === 'DELETE' ? undefined : '{}' }, env)
@@ -154,6 +164,7 @@ describe('初期データ', () => {
     expect(s.expenses).toEqual([])
     expect(s.exchanges).toEqual([])
     expect(s.rates).toEqual([])
+    expect(s.wallets).toEqual([])
   })
 })
 
@@ -323,5 +334,130 @@ describe('設定', () => {
     expect((await call(cookie, 'PUT', '/api/rates/JPY', { rateMicro: 1 })).status).toBe(400)
     await call(cookie, 'PUT', '/api/trip', { name: 'ヨーロッパ旅行 2026' })
     await call(cookie, 'PUT', `/api/members/${A}`, { name: 'たつひこ' })
+  })
+})
+
+describe('外貨ウォレット', () => {
+  async function addWallet(cookie: string, name = 'Revolut') {
+    const id = crypto.randomUUID()
+    const r = await call(cookie, 'POST', '/api/wallets', { id, name })
+    expect(r.status).toBe(201)
+    return id
+  }
+
+  it('ウォレットを自由な名前で追加・名称変更でき、二重登録されない', async () => {
+    const cookie = await login()
+    const id = crypto.randomUUID()
+    expect((await call(cookie, 'POST', '/api/wallets', { id, name: 'Revolut' })).status).toBe(201)
+    expect((await call(cookie, 'POST', '/api/wallets', { id, name: 'Revolut' })).status).toBe(201)
+    await addWallet(cookie, 'Wise')
+    let s = await getState(cookie)
+    expect(s.wallets.map((w) => w.name)).toEqual(['Revolut', 'Wise'])
+    expect((await call(cookie, 'PUT', `/api/wallets/${id}`, { name: 'みずほ外貨' })).status).toBe(200)
+    s = await getState(cookie)
+    expect(s.wallets[0].name).toBe('みずほ外貨')
+    expect((await call(cookie, 'POST', '/api/wallets', { id: crypto.randomUUID(), name: '  ' })).status).toBe(400)
+  })
+
+  it('ウォレット払いの支出を登録でき、実際の円負担額の入力・修正・取り消しができる', async () => {
+    const cookie = await login()
+    const w = await addWallet(cookie)
+    const body = expenseBody({ method: 'wallet', walletId: w })
+    expect((await call(cookie, 'POST', '/api/expenses', body)).status).toBe(201)
+    let r = await call(cookie, 'PUT', `/api/expenses/${body.id}/confirm`, { confirmedJpy: 4321, expectedVersion: 1 })
+    expect(((await r.json()) as Expense).confirmedJpy).toBe(4321)
+    r = await call(cookie, 'PUT', `/api/expenses/${body.id}/confirm`, { confirmedJpy: null, expectedVersion: 2 })
+    expect(((await r.json()) as Expense).confirmedJpy).toBeNull()
+    const s = await getState(cookie)
+    expect(s.expenses[0]).toMatchObject({ method: 'wallet', walletId: w })
+  })
+
+  it('ウォレット払いにはウォレットが必須。他の支払い方法では walletId は保存されない', async () => {
+    const cookie = await login()
+    const w = await addWallet(cookie)
+    expect((await call(cookie, 'POST', '/api/expenses', expenseBody({ method: 'wallet', walletId: null }))).status).toBe(400)
+    expect((await call(cookie, 'POST', '/api/expenses', expenseBody({ method: 'wallet', walletId: crypto.randomUUID() }))).status).toBe(400)
+    const cash = expenseBody({ method: 'cash', walletId: w })
+    expect((await call(cookie, 'POST', '/api/expenses', cash)).status).toBe(201)
+    expect((await getState(cookie)).expenses[0].walletId).toBeNull()
+  })
+
+  it('両替の取得先（ウォレット）を保存できる。省略すると現金', async () => {
+    const cookie = await login()
+    const w = await addWallet(cookie)
+    const base = { ownerId: A, date: '2026-06-01', jpyPaid: 30000, foreignAmount: 16500, currency: 'EUR', memo: '' }
+    const cash = { id: crypto.randomUUID(), ...base }
+    const viaWallet = { id: crypto.randomUUID(), ...base, sourceWalletId: w }
+    expect((await call(cookie, 'POST', '/api/exchanges', cash)).status).toBe(201)
+    expect((await call(cookie, 'POST', '/api/exchanges', viaWallet)).status).toBe(201)
+    const s = await getState(cookie)
+    expect(s.exchanges.find((x) => x.id === cash.id)?.sourceWalletId).toBeNull()
+    expect(s.exchanges.find((x) => x.id === viaWallet.id)?.sourceWalletId).toBe(w)
+    expect((await call(cookie, 'POST', '/api/exchanges', { id: crypto.randomUUID(), ...base, sourceWalletId: crypto.randomUUID() })).status).toBe(400)
+    // 取得先の付け替え
+    const upd = await call(cookie, 'PUT', `/api/exchanges/${viaWallet.id}`, { ...viaWallet, sourceWalletId: null, expectedVersion: 1 })
+    expect(upd.status).toBe(200)
+  })
+
+  it('使用中のウォレットは削除できず、未使用なら削除できる', async () => {
+    const cookie = await login()
+    const used = await addWallet(cookie, 'Revolut')
+    const unused = await addWallet(cookie, 'Wise')
+    await call(cookie, 'POST', '/api/expenses', expenseBody({ method: 'wallet', walletId: used }))
+    expect((await call(cookie, 'DELETE', `/api/wallets/${used}`)).status).toBe(409)
+    expect((await call(cookie, 'DELETE', `/api/wallets/${unused}`)).status).toBe(200)
+    const viaExchange = await addWallet(cookie, 'Other')
+    await call(cookie, 'POST', '/api/exchanges', {
+      id: crypto.randomUUID(), ownerId: A, date: '2026-06-01', jpyPaid: 1000, foreignAmount: 500, currency: 'EUR', memo: '', sourceWalletId: viaExchange,
+    })
+    expect((await call(cookie, 'DELETE', `/api/wallets/${viaExchange}`)).status).toBe(409)
+    expect((await getState(cookie)).wallets.map((w) => w.id)).toEqual([used, viaExchange])
+  })
+})
+
+describe('マイグレーション 0001 → 0002（既存データの互換性）', () => {
+  it('既存の支出・両替は内容が保たれ、両替は現金、支出はウォレットなしになる', async () => {
+    const old = new Miniflare({
+      modules: true,
+      script: 'export default { fetch() { return new Response("ok") } }',
+      d1Databases: { DB: 'old-db' },
+    })
+    try {
+      const db = await old.getD1Database('DB')
+      await applyMigration(db, '0001_init.sql')
+      const trip = '00000000-0000-4000-8000-000000000001'
+      await db
+        .prepare(
+          `INSERT INTO expenses (id, trip_id, payer_id, date, title, method, currency, amount, confirmed_jpy, shares, version, created_at, updated_at)
+           VALUES ('e-old', ?, ?, '2026-06-01', '旧データ', 'card', 'EUR', 2350, 4321, '{}', 3, 't', 't')`,
+        )
+        .bind(trip, A)
+        .run()
+      await db
+        .prepare(
+          `INSERT INTO currency_exchanges (id, trip_id, owner_id, date, jpy_paid, foreign_amount, currency, memo, version, created_at, updated_at)
+           VALUES ('x-old', ?, ?, '2026-06-01', 30000, 16500, 'EUR', 'メモ', 2, 't', 't')`,
+        )
+        .bind(trip, A)
+        .run()
+      await applyMigration(db, '0002_wallets.sql')
+      const e = await db.prepare("SELECT * FROM expenses WHERE id = 'e-old'").first<Record<string, unknown>>()
+      expect(e).toMatchObject({ title: '旧データ', method: 'card', amount: 2350, confirmed_jpy: 4321, version: 3, wallet_id: null })
+      const x = await db.prepare("SELECT * FROM currency_exchanges WHERE id = 'x-old'").first<Record<string, unknown>>()
+      expect(x).toMatchObject({ jpy_paid: 30000, foreign_amount: 16500, memo: 'メモ', version: 2, source_wallet_id: null })
+      // 新しい method が通り、不正な method は DB の制約でも弾かれる
+      await db
+        .prepare(`INSERT INTO expenses (id, trip_id, payer_id, date, method, wallet_id, currency, amount, shares, created_at, updated_at) VALUES ('e-w', ?, ?, '2026-06-01', 'wallet', 'w1', 'EUR', 100, '{}', 't', 't')`)
+        .bind(trip, A)
+        .run()
+      await expect(
+        db
+          .prepare(`INSERT INTO expenses (id, trip_id, payer_id, date, method, currency, amount, shares, created_at, updated_at) VALUES ('e-bad', ?, ?, '2026-06-01', 'bitcoin', 'EUR', 100, '{}', 't', 't')`)
+          .bind(trip, A)
+          .run(),
+      ).rejects.toThrow()
+    } finally {
+      await old.dispose()
+    }
   })
 })

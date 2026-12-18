@@ -5,6 +5,7 @@ import { formatJpy, formatMoney, formatRate, minorToInput, parseMinor, type Fore
 import { exchangeInputSchema } from '@shared/schemas'
 import type { Exchange } from '@shared/types'
 import { EmptyState, ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Sheet } from '@/components/ui/dialog'
@@ -18,6 +19,8 @@ interface Form {
   id: string
   date: string
   ownerId: string
+  /** 取得先。'' は現金 */
+  walletId: string
   currency: ForeignCurrency
   jpy: string
   foreign: string
@@ -26,6 +29,7 @@ interface Form {
 
 export function ExchangesPage() {
   const { state, nameOf, loadError, refresh } = useLoaded()
+  const sourceName = (id: string | null) => (id ? (state.wallets.find((w) => w.id === id)?.name ?? 'ウォレット') : '現金')
   const [editing, setEditing] = useState<Exchange | 'new' | null>(null)
   const stats = exchangeStats(state.exchanges)
   const list = [...state.exchanges].sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)))
@@ -45,21 +49,21 @@ export function ExchangesPage() {
       <main className="mx-auto max-w-md space-y-4 p-4 pb-28">
         {loadError && <ErrorBox message={loadError} onRetry={() => void refresh()} />}
         <p className="rounded-xl bg-slate-100 p-3 text-xs text-slate-600">
-          現金の円換算に使う、メンバー別・通貨別の加重平均レート（日本円支払総額 ÷ 外貨受取総額）です。両替自体は精算に含まれません。
+          現金・ウォレット払いの円換算に使う、メンバー別・通貨別・取得先（現金／ウォレット）別の加重平均レート（日本円支払総額 ÷ 外貨受取総額）です。両替・チャージ自体は支出に含まれません。
         </p>
 
         <section className="space-y-2">
           {stats.length === 0 ? (
-            <EmptyState title="両替履歴がありません" hint="現金の支出は、両替を登録すると円換算されます" />
+            <EmptyState title="両替履歴がありません" hint="現金・ウォレットの支出は、両替を登録すると円換算されます" />
           ) : (
             members.flatMap((m) =>
               stats
                 .filter((s) => s.ownerId === m.id)
                 .map((s) => (
-                  <Card key={`${s.ownerId}-${s.currency}`} className="p-3">
+                  <Card key={`${s.ownerId}-${s.currency}-${s.walletId ?? 'cash'}`} className="p-3">
                     <div className="flex items-baseline justify-between">
                       <p className="font-bold">
-                        {m.name} · {s.currency}
+                        {m.name} · {s.currency} · {sourceName(s.walletId)}
                       </p>
                       <p className="text-xl font-extrabold tabular-nums text-brand-700">¥{formatRate(s.jpyPaid, s.foreignAmount)}</p>
                     </div>
@@ -84,7 +88,7 @@ export function ExchangesPage() {
                         {formatJpy(x.jpyPaid)} → {formatMoney(x.foreignAmount, x.currency)}
                       </p>
                       <p className="truncate text-xs text-slate-500">
-                        {formatDay(x.date)} · {nameOf(x.ownerId)}
+                        {formatDay(x.date)} · {nameOf(x.ownerId)} · {sourceName(x.sourceWalletId)}
                         {x.memo && ` · ${x.memo}`}
                       </p>
                     </div>
@@ -108,6 +112,7 @@ function initialFor(x: Exchange | undefined, viewerId: string): Form {
       id: x.id,
       date: x.date,
       ownerId: x.ownerId,
+      walletId: x.sourceWalletId ?? '',
       currency: x.currency,
       jpy: String(x.jpyPaid),
       foreign: minorToInput(x.foreignAmount, x.currency),
@@ -118,6 +123,7 @@ function initialFor(x: Exchange | undefined, viewerId: string): Form {
     id: crypto.randomUUID(),
     date: localDateString(),
     ownerId: viewerId,
+    walletId: '',
     currency: prefs.getExchangeCurrency(),
     jpy: '',
     foreign: '',
@@ -153,6 +159,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
       jpyPaid: jpy,
       foreignAmount: foreign,
       currency: f.currency,
+      sourceWalletId: f.walletId || null,
       memo: f.memo.trim(),
       ...(existing ? { expectedVersion: existing.version } : {}),
     })
@@ -207,8 +214,15 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
           />
         </div>
         <div>
-          <Label>現金の所有者</Label>
+          <Label>所有者</Label>
           <Segmented value={f.ownerId} options={state.members.map((m) => ({ value: m.id, label: m.name }))} onChange={(ownerId) => set({ ownerId })} />
+        </div>
+        <div>
+          <Label>取得先</Label>
+          <WalletPicker includeCash value={f.walletId || null} onChange={(id) => set({ walletId: id ?? '' })} />
+          <p className="mt-1.5 text-xs text-slate-500">
+            ウォレットの外貨をATMで現金化した場合は、新しい両替として登録しないでください（二重計上になります）。その現金で払った支出は、支払い方法を「ウォレット」にして記録します。
+          </p>
         </div>
         <div>
           <Label htmlFor="xjpy">支払った日本円（手数料込み）</Label>
@@ -255,7 +269,7 @@ function ExchangeSheet({ target, onClose }: { target: Exchange | 'new'; onClose:
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="この両替履歴を削除しますか？"
-        message="削除すると、該当する現金支出の円換算額も再計算されます。"
+        message="削除すると、該当する現金・ウォレット払いの円換算額も再計算されます。"
         confirmLabel="削除する"
         busy={saving}
         onConfirm={() => void remove()}

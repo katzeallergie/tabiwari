@@ -1,6 +1,6 @@
 import type { Currency, ForeignCurrency } from './money'
 
-export type PayMethod = 'card' | 'cash'
+export type PayMethod = 'card' | 'cash' | 'wallet'
 
 export interface Trip {
   id: string
@@ -13,6 +13,13 @@ export interface Member {
   sortOrder: number
 }
 
+/** 外貨ウォレット（Revolut / Wise など、名称は任意）。特定のサービスには依存しない。 */
+export interface Wallet {
+  id: string
+  name: string
+  sortOrder: number
+}
+
 export interface Expense {
   id: string
   payerId: string
@@ -20,10 +27,12 @@ export interface Expense {
   date: string
   title: string
   method: PayMethod
+  /** method が wallet のときだけ値を持つ */
+  walletId: string | null
   currency: Currency
   /** 現地通貨の最小単位の整数 */
   amount: number
-  /** カード請求の確定日本円額（カード・外貨のみ） */
+  /** 確定日本円額。外貨のカード払い＝請求額、外貨ウォレット払い＝決済時に自動両替された実際の円負担額 */
   confirmedJpy: number | null
   /** メンバーID → 負担割合(%)。合計100 */
   shares: Record<string, number>
@@ -39,6 +48,8 @@ export interface Exchange {
   jpyPaid: number
   foreignAmount: number
   currency: ForeignCurrency
+  /** 外貨の取得先。null は現金（既存データはすべて現金として扱う） */
+  sourceWalletId: string | null
   memo: string
   version: number
   createdAt: string
@@ -54,6 +65,7 @@ export interface RateSetting {
 export interface AppState {
   trip: Trip
   members: Member[]
+  wallets: Wallet[]
   expenses: Expense[]
   exchanges: Exchange[]
   rates: RateSetting[]

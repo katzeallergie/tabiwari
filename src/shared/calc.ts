@@ -4,7 +4,7 @@ import type { AppState, Exchange, Expense, Member } from './types'
 /**
  * 円換算の状態
  * - confirmed: 日本円の支出、または確定済みのカード請求額
- * - cash: 現金（両替の加重平均レートで換算）
+ * - cash: 現金・外貨ウォレット（事前の両替の加重平均レートで換算）
  * - provisional: カード請求額が未確定で、暫定レートで換算
  * - pending: 換算待ち（レート・両替履歴がない）
  */
@@ -12,7 +12,7 @@ export type ConvStatus = 'confirmed' | 'cash' | 'provisional' | 'pending'
 
 export const STATUS_LABEL: Record<ConvStatus, string> = {
   confirmed: '確定',
-  cash: '現金',
+  cash: '両替レート',
   provisional: '暫定',
   pending: '換算待ち',
 }
@@ -50,19 +50,23 @@ export function splitAmount(
 export interface ExchangeStat {
   ownerId: string
   currency: ForeignCurrency
+  /** 取得先。null は現金 */
+  walletId: string | null
   jpyPaid: number
   foreignAmount: number
   count: number
 }
 
-/** メンバー別・通貨別の両替合計。加重平均レート = jpyPaid / foreignAmount（算術平均は使わない）。 */
+/** メンバー別・通貨別・取得先（現金/ウォレットごと）の両替合計。加重平均レート = jpyPaid / foreignAmount（算術平均は使わない）。 */
 export function exchangeStats(exchanges: Exchange[]): ExchangeStat[] {
   const map = new Map<string, ExchangeStat>()
   for (const e of exchanges) {
-    const key = `${e.ownerId}:${e.currency}`
+    const walletId = e.sourceWalletId ?? null
+    const key = `${e.ownerId}:${e.currency}:${walletId ?? 'cash'}`
     const s = map.get(key) ?? {
       ownerId: e.ownerId,
       currency: e.currency,
+      walletId,
       jpyPaid: 0,
       foreignAmount: 0,
       count: 0,
@@ -75,8 +79,10 @@ export function exchangeStats(exchanges: Exchange[]): ExchangeStat[] {
   return [...map.values()]
 }
 
-export function findStat(stats: ExchangeStat[], ownerId: string, currency: Currency) {
-  return stats.find((s) => s.ownerId === ownerId && s.currency === currency && s.foreignAmount > 0)
+export function findStat(stats: ExchangeStat[], ownerId: string, currency: Currency, walletId: string | null = null) {
+  return stats.find(
+    (s) => s.ownerId === ownerId && s.currency === currency && s.walletId === walletId && s.foreignAmount > 0,
+  )
 }
 
 export function convertExpense(
@@ -91,7 +97,9 @@ export function convertExpense(
     if (rate) return { status: 'provisional', jpy: mulDivRound(e.amount, rate, 100 * 1_000_000) }
     return { status: 'pending', jpy: null }
   }
-  const s = findStat(stats, e.payerId, e.currency)
+  // 外貨ウォレット払いで実際の円負担額（決済時の自動両替）が入力されていれば、それを優先する
+  if (e.method === 'wallet' && e.confirmedJpy !== null) return { status: 'confirmed', jpy: e.confirmedJpy }
+  const s = findStat(stats, e.payerId, e.currency, e.method === 'wallet' ? e.walletId : null)
   if (s) return { status: 'cash', jpy: mulDivRound(e.amount, s.jpyPaid, s.foreignAmount) }
   return { status: 'pending', jpy: null }
 }

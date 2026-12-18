@@ -9,7 +9,8 @@ import { downloadCsv, exchangesCsv, expensesCsv } from '@/lib/csv'
 import { useLoaded } from '@/lib/store'
 import { localDateString } from '@/lib/utils'
 
-function SaveRow({ label, initial, placeholder, inputMode, onSave, onClear }: {
+function SaveRow({ label, initial, placeholder, inputMode, onSave, onClear, clearLabel = '設定を解除' }: {
+  clearLabel?: string
   label: string
   initial: string
   placeholder?: string
@@ -33,17 +34,49 @@ function SaveRow({ label, initial, placeholder, inputMode, onSave, onClear }: {
     <div>
       <Label>{label}</Label>
       <div className="flex gap-2">
-        <Input value={v} inputMode={inputMode} placeholder={placeholder} onChange={(e) => setV(e.target.value)} />
+        <Input aria-label={label} value={v} inputMode={inputMode} placeholder={placeholder} onChange={(e) => setV(e.target.value)} />
         <Button variant="secondary" disabled={state === 'busy'} onClick={() => void run(() => onSave(v))}>
           {state === 'saved' ? '保存済' : '保存'}
         </Button>
       </div>
       {onClear && initial !== '' && (
         <button type="button" className="mt-1 text-sm font-semibold text-rose-600" onClick={() => void run(async () => { await onClear(); setV('') })}>
-          設定を解除
+          {clearLabel}
         </button>
       )}
       {state !== 'idle' && state !== 'busy' && state !== 'saved' && <p className="mt-1 text-sm text-rose-600">{state}</p>}
+    </div>
+  )
+}
+
+function AddWallet({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function add() {
+    if (!name.trim() || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.post('/api/wallets', { id: crypto.randomUUID(), name: name.trim() })
+      setName('')
+      await onAdded()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '追加に失敗しました')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div>
+      <Label>ウォレットを追加</Label>
+      <div className="flex gap-2">
+        <Input value={name} maxLength={30} placeholder="例: Revolut、Wise" onChange={(e) => setName(e.target.value)} />
+        <Button variant="secondary" disabled={busy || !name.trim()} onClick={() => void add()}>
+          追加
+        </Button>
+      </div>
+      {error && <p className="mt-1 text-sm text-rose-600">{error}</p>}
     </div>
   )
 }
@@ -114,6 +147,32 @@ export function SettingsPage() {
               }}
             />
           ))}
+        </Card>
+
+        <Card className="space-y-4">
+          <div>
+            <h2 className="font-bold">外貨ウォレット</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Revolut・Wise など、名前は自由です。両替の取得先と、支払い方法「ウォレット」で選べます。使用中のウォレットは削除できません。
+            </p>
+          </div>
+          {state.wallets.map((w) => (
+            <SaveRow
+              key={w.id}
+              label="ウォレット名"
+              initial={w.name}
+              clearLabel="このウォレットを削除"
+              onSave={async (name) => {
+                await api.put(`/api/wallets/${w.id}`, { name })
+                await refresh()
+              }}
+              onClear={async () => {
+                await api.del(`/api/wallets/${w.id}`)
+                await refresh()
+              }}
+            />
+          ))}
+          <AddWallet onAdded={refresh} />
         </Card>
 
         <Card className="space-y-3">

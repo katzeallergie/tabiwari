@@ -20,7 +20,8 @@ export const expenseInputSchema = z.object({
   payerId: uuid,
   date: dateStr,
   title: z.string().max(100).default(''),
-  method: z.enum(['card', 'cash']),
+  method: z.enum(['card', 'cash', 'wallet']),
+  walletId: uuid.nullable().default(null),
   currency: currencySchema,
   amount: money,
   confirmedJpy: z.number().int().min(0).max(999_999_999_999).nullable(),
@@ -37,6 +38,7 @@ export const exchangeInputSchema = z.object({
   jpyPaid: money,
   foreignAmount: money,
   currency: foreignCurrencySchema,
+  sourceWalletId: uuid.nullable().default(null),
   memo: z.string().max(200).default(''),
   expectedVersion: z.number().int().min(1).optional(),
 })
@@ -46,6 +48,12 @@ export const confirmInputSchema = z.object({
   confirmedJpy: z.number().int().min(0).max(999_999_999_999).nullable(),
   expectedVersion: z.number().int().min(1),
 })
+
+export const walletInputSchema = z.object({
+  id: uuid,
+  name: z.string().trim().min(1, 'ウォレット名を入力してください').max(30),
+})
+export const walletRenameSchema = walletInputSchema.pick({ name: true })
 
 export const tripInputSchema = z.object({ name: z.string().trim().min(1).max(60) })
 export const memberInputSchema = z.object({ name: z.string().trim().min(1).max(30) })

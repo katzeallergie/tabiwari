@@ -5,6 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** 支払い方法の表示名。ウォレット払いはウォレット名を出す。 */
+export function methodLabel(
+  e: { method: 'card' | 'cash' | 'wallet'; walletId: string | null },
+  wallets: { id: string; name: string }[],
+): string {
+  if (e.method === 'card') return 'カード'
+  if (e.method === 'cash') return '現金'
+  return wallets.find((w) => w.id === e.walletId)?.name ?? 'ウォレット'
+}
+
 /** 端末の現地日付 YYYY-MM-DD（タイムゾーン変換を行わない） */
 export function localDateString(d = new Date()): string {
   const y = d.getFullYear()

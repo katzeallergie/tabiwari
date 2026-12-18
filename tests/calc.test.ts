@@ -28,6 +28,7 @@ function exp(p: Partial<Expense>): Expense {
     date: '2026-06-01',
     title: '',
     method: 'card',
+    walletId: null,
     currency: 'JPY',
     amount: 1000,
     confirmedJpy: null,
@@ -47,6 +48,7 @@ function exch(p: Partial<Exchange>): Exchange {
     jpyPaid: 30000,
     foreignAmount: 16500,
     currency: 'EUR',
+    sourceWalletId: null,
     memo: '',
     version: 1,
     createdAt: '',
@@ -55,7 +57,7 @@ function exch(p: Partial<Exchange>): Exchange {
   }
 }
 function state(expenses: Expense[], exchanges: Exchange[] = [], rates: AppState['rates'] = []): AppState {
-  return { trip: { id: 't', name: 'x' }, members, expenses, exchanges, rates }
+  return { trip: { id: 't', name: 'x' }, members, wallets: [], expenses, exchanges, rates }
 }
 
 describe('精算', () => {
@@ -246,6 +248,81 @@ describe('円換算', () => {
     )
     expect(s.firm.total).toBe(2000 + 1850 + 750)
     expect(s.incomplete).toBe(false)
+  })
+})
+
+describe('外貨ウォレット', () => {
+  const REV = 'w-revolut'
+  const WISE = 'w-wise'
+  const wallet = (p: Partial<Expense>) => exp({ method: 'wallet', currency: 'EUR', amount: 10000, walletId: REV, ...p })
+
+  it('取得先（現金/ウォレット）ごとに加重平均レートを分ける', () => {
+    const stats = exchangeStats([
+      exch({ jpyPaid: 18000, foreignAmount: 10000 }), // 現金 180
+      exch({ jpyPaid: 19000, foreignAmount: 10000, sourceWalletId: REV }), // Revolut 190
+      exch({ jpyPaid: 21000, foreignAmount: 10000, sourceWalletId: REV }), // Revolut 計 200
+      exch({ jpyPaid: 17000, foreignAmount: 10000, sourceWalletId: WISE }), // Wise 170
+    ])
+    expect(stats).toHaveLength(3)
+    expect(stats.find((s) => s.walletId === null)).toMatchObject({ jpyPaid: 18000 })
+    expect(stats.find((s) => s.walletId === REV)).toMatchObject({ jpyPaid: 40000, foreignAmount: 20000 })
+    expect(stats.find((s) => s.walletId === WISE)).toMatchObject({ jpyPaid: 17000 })
+  })
+
+  it('ウォレット払いは、そのウォレットのレートで換算される（現金・他のウォレットのレートは使わない）', () => {
+    const xs = exchangeStats([
+      exch({ jpyPaid: 18000, foreignAmount: 10000 }),
+      exch({ jpyPaid: 20000, foreignAmount: 10000, sourceWalletId: REV }),
+      exch({ jpyPaid: 17000, foreignAmount: 10000, sourceWalletId: WISE }),
+    ])
+    expect(convertExpense(wallet({}), xs, {})).toEqual({ status: 'cash', jpy: 20000 })
+    expect(convertExpense(wallet({ walletId: WISE }), xs, {})).toEqual({ status: 'cash', jpy: 17000 })
+    expect(convertExpense(exp({ method: 'cash', currency: 'EUR', amount: 10000 }), xs, {})).toEqual({ status: 'cash', jpy: 18000 })
+  })
+
+  it('メンバーごとにも分かれる（相手のウォレットのレートは使わない）', () => {
+    const xs = exchangeStats([exch({ ownerId: B, jpyPaid: 20000, foreignAmount: 10000, sourceWalletId: REV })])
+    expect(convertExpense(wallet({ payerId: A }), xs, {}).status).toBe('pending')
+    expect(convertExpense(wallet({ payerId: B }), xs, {}).jpy).toBe(20000)
+  })
+
+  it('実際の円負担額（自動両替）があれば、両替履歴より優先される', () => {
+    const xs = exchangeStats([exch({ jpyPaid: 20000, foreignAmount: 10000, sourceWalletId: REV })])
+    expect(convertExpense(wallet({ confirmedJpy: 18765 }), xs, {})).toEqual({ status: 'confirmed', jpy: 18765 })
+    // 両替履歴が無くても、実額があれば確定
+    expect(convertExpense(wallet({ confirmedJpy: 18765 }), [], {})).toEqual({ status: 'confirmed', jpy: 18765 })
+    // 実額の取り消しで両替レートに戻る
+    expect(convertExpense(wallet({ confirmedJpy: null }), xs, {})).toEqual({ status: 'cash', jpy: 20000 })
+  })
+
+  it('両替履歴も実額も無ければ換算待ち。カードの暫定レートは使わない', () => {
+    const rates = { EUR: 180_000_000 }
+    expect(convertExpense(wallet({}), [], rates)).toEqual({ status: 'pending', jpy: null })
+  })
+
+  it('既存の両替履歴（取得先なし）は現金として扱われ、ウォレット払いには使われない', () => {
+    const legacy = exch({})
+    delete (legacy as Partial<Exchange>).sourceWalletId // 旧データ相当
+    const xs = exchangeStats([legacy])
+    expect(xs[0].walletId).toBeNull()
+    expect(convertExpense(exp({ method: 'cash', currency: 'EUR', amount: 16500 }), xs, {}).jpy).toBe(30000)
+    expect(convertExpense(wallet({}), xs, {}).status).toBe('pending')
+  })
+
+  it('ウォレットのチャージ・両替は支出に含まれない（精算は支出だけで決まる）', () => {
+    const s = summarize(
+      state(
+        [wallet({ confirmedJpy: 5000 })],
+        [exch({ jpyPaid: 100000, foreignAmount: 50000, sourceWalletId: REV })],
+      ),
+    )
+    expect(s.firm.total).toBe(5000)
+  })
+
+  it('精算: ウォレット払いも現金と同じ精算ロジックを通る', () => {
+    const xs = [exch({ ownerId: A, jpyPaid: 20000, foreignAmount: 10000, sourceWalletId: REV })]
+    const s = summarize(state([wallet({ payerId: A, amount: 5000 })], xs))
+    expect(s.firm.transfer).toEqual({ from: B, to: A, amount: 5000 })
   })
 })
 

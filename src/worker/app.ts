@@ -14,6 +14,8 @@ import {
   rateInputSchema,
   tripInputSchema,
   validateShares,
+  walletInputSchema,
+  walletRenameSchema,
 } from '../shared/schemas'
 import type { AppState, Exchange, Expense } from '../shared/types'
 import { checkPasscode, SESSION_MAX_AGE_SEC, signSession, verifySession } from './auth'
@@ -66,6 +68,7 @@ function rowToExpense(r: typeof t.expenses.$inferSelect): Expense {
     date: r.date,
     title: r.title,
     method: r.method,
+    walletId: r.walletId,
     currency: r.currency,
     amount: r.amount,
     confirmedJpy: r.confirmedJpy,
@@ -84,6 +87,7 @@ function rowToExchange(r: typeof t.exchanges.$inferSelect): Exchange {
     jpyPaid: r.jpyPaid,
     foreignAmount: r.foreignAmount,
     currency: r.currency,
+    sourceWalletId: r.sourceWalletId,
     memo: r.memo,
     version: r.version,
     createdAt: r.createdAt,
@@ -163,14 +167,16 @@ export function createApp() {
 
   app.get('/api/state', async (c) => {
     const { db, trip, members } = await loadTrip(c)
-    const [ex, xc, rates] = await Promise.all([
+    const [ex, xc, rates, walletRows] = await Promise.all([
       db.select().from(t.expenses).where(eq(t.expenses.tripId, trip.id)).orderBy(asc(t.expenses.date), asc(t.expenses.createdAt)),
       db.select().from(t.exchanges).where(eq(t.exchanges.tripId, trip.id)).orderBy(asc(t.exchanges.date), asc(t.exchanges.createdAt)),
       db.select().from(t.rateSettings).where(eq(t.rateSettings.tripId, trip.id)),
+      db.select().from(t.wallets).where(eq(t.wallets.tripId, trip.id)).orderBy(asc(t.wallets.sortOrder), asc(t.wallets.createdAt)),
     ])
     const state: AppState = {
       trip: { id: trip.id, name: trip.name },
       members: members.map((m) => ({ id: m.id, name: m.name, sortOrder: m.sortOrder })),
+      wallets: walletRows.map((w) => ({ id: w.id, name: w.name, sortOrder: w.sortOrder })),
       expenses: ex.map(rowToExpense),
       exchanges: xc.map(rowToExchange),
       rates: rates.map((r) => ({ currency: r.currency, rateMicro: r.rateMicro })),
@@ -213,21 +219,80 @@ export function createApp() {
     return c.json({ ok: true })
   })
 
+  // ---- 外貨ウォレット ----
+
+  app.post('/api/wallets', async (c) => {
+    const input = await parse(c, walletInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const existing = await db.select({ id: t.wallets.id }).from(t.wallets).where(eq(t.wallets.tripId, trip.id))
+    // クライアント生成のIDで冪等化（再送しても増えない）
+    await db
+      .insert(t.wallets)
+      .values({ id: input.id, tripId: trip.id, name: input.name, sortOrder: existing.length, createdAt: new Date().toISOString() })
+      .onConflictDoNothing()
+    const row = (await db.select().from(t.wallets).where(and(eq(t.wallets.id, input.id), eq(t.wallets.tripId, trip.id))))[0]
+    if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    return c.json({ id: row.id, name: row.name, sortOrder: row.sortOrder }, 201)
+  })
+
+  app.put('/api/wallets/:id', async (c) => {
+    const { name } = await parse(c, walletRenameSchema)
+    const { db, trip } = await loadTrip(c)
+    const r = await db
+      .update(t.wallets)
+      .set({ name })
+      .where(and(eq(t.wallets.id, c.req.param('id')), eq(t.wallets.tripId, trip.id)))
+      .returning({ id: t.wallets.id })
+    if (r.length === 0) throw new ApiError(404, 'NOT_FOUND', 'ウォレットが見つかりません')
+    return c.json({ ok: true })
+  })
+
+  app.delete('/api/wallets/:id', async (c) => {
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    // 支出・両替で使われているウォレットは消せない（換算の根拠が失われるため）
+    const [usedByExpense, usedByExchange] = await Promise.all([
+      db.select({ id: t.expenses.id }).from(t.expenses).where(eq(t.expenses.walletId, id)).limit(1),
+      db.select({ id: t.exchanges.id }).from(t.exchanges).where(eq(t.exchanges.sourceWalletId, id)).limit(1),
+    ])
+    if (usedByExpense.length > 0 || usedByExchange.length > 0) {
+      throw new ApiError(409, 'IN_USE', 'このウォレットは支出または両替で使われているため削除できません')
+    }
+    await db.delete(t.wallets).where(and(eq(t.wallets.id, id), eq(t.wallets.tripId, trip.id)))
+    return c.json({ ok: true })
+  })
+
+  async function assertWalletInTrip(c: AppContext, tripId: string, walletId: string) {
+    const w = (await drizzle(c.env.DB).select({ id: t.wallets.id }).from(t.wallets).where(and(eq(t.wallets.id, walletId), eq(t.wallets.tripId, tripId))))[0]
+    if (!w) throw new ApiError(400, 'VALIDATION', 'ウォレットが見つかりません')
+  }
+
   // ---- 支出 ----
 
-  function normalizeExpense(input: ReturnType<typeof expenseInputSchema.parse>, memberIds: string[]) {
+  async function normalizeExpense(
+    c: AppContext,
+    tripId: string,
+    input: ReturnType<typeof expenseInputSchema.parse>,
+    memberIds: string[],
+  ) {
     if (!memberIds.includes(input.payerId)) throw new ApiError(400, 'VALIDATION', '支払者が不正です')
     const shareErr = validateShares(input.shares, memberIds)
     if (shareErr) throw new ApiError(400, 'VALIDATION', shareErr)
-    // 確定日本円金額は「外貨のカード払い」のみ有効。それ以外は常に null
-    const canConfirm = input.method === 'card' && input.currency !== 'JPY'
-    return { ...input, confirmedJpy: canConfirm ? input.confirmedJpy : null }
+    // ウォレットは method が wallet のときだけ指定でき、必須
+    if (input.method === 'wallet') {
+      if (!input.walletId) throw new ApiError(400, 'VALIDATION', '外貨ウォレットを選択してください')
+      await assertWalletInTrip(c, tripId, input.walletId)
+    }
+    const walletId = input.method === 'wallet' ? input.walletId : null
+    // 確定日本円金額は「外貨のカード払い（請求額）」と「外貨ウォレット払い（自動両替の実額）」のみ有効。それ以外は常に null
+    const canConfirm = (input.method === 'card' || input.method === 'wallet') && input.currency !== 'JPY'
+    return { ...input, walletId, confirmedJpy: canConfirm ? input.confirmedJpy : null }
   }
 
   app.post('/api/expenses', async (c) => {
     const input = await parse(c, expenseInputSchema)
     const { db, trip, members } = await loadTrip(c)
-    const v = normalizeExpense(input, members.map((m) => m.id))
+    const v = await normalizeExpense(c, trip.id, input, members.map((m) => m.id))
     const now = new Date().toISOString()
     // クライアント生成のIDで冪等化: 再送されても二重登録されない
     await db
@@ -239,6 +304,7 @@ export function createApp() {
         date: v.date,
         title: v.title.trim(),
         method: v.method,
+        walletId: v.walletId,
         currency: v.currency,
         amount: v.amount,
         confirmedJpy: v.confirmedJpy,
@@ -259,7 +325,7 @@ export function createApp() {
     if (input.id !== id) throw new ApiError(400, 'VALIDATION', 'IDが一致しません')
     if (input.expectedVersion === undefined) throw new ApiError(400, 'VALIDATION', 'バージョンが必要です')
     const { db, trip, members } = await loadTrip(c)
-    const v = normalizeExpense(input, members.map((m) => m.id))
+    const v = await normalizeExpense(c, trip.id, input, members.map((m) => m.id))
     const cur = (await db.select().from(t.expenses).where(and(eq(t.expenses.id, id), eq(t.expenses.tripId, trip.id))))[0]
     if (!cur) throw new ApiError(404, 'NOT_FOUND', '支出が見つかりません（削除された可能性があります）')
     if (cur.version !== input.expectedVersion) {
@@ -277,6 +343,7 @@ export function createApp() {
         date: v.date,
         title: v.title.trim(),
         method: v.method,
+        walletId: v.walletId,
         currency: v.currency,
         amount: v.amount,
         confirmedJpy: v.confirmedJpy,
@@ -297,8 +364,8 @@ export function createApp() {
     const { db, trip } = await loadTrip(c)
     const cur = (await db.select().from(t.expenses).where(and(eq(t.expenses.id, id), eq(t.expenses.tripId, trip.id))))[0]
     if (!cur) throw new ApiError(404, 'NOT_FOUND', '支出が見つかりません（削除された可能性があります）')
-    if (cur.method !== 'card' || cur.currency === 'JPY') {
-      throw new ApiError(422, 'NOT_CARD', '外貨のカード払いのみ確定額を入力できます')
+    if (cur.method === 'cash' || cur.currency === 'JPY') {
+      throw new ApiError(422, 'NOT_CONFIRMABLE', '外貨のカード払い・外貨ウォレット払いのみ確定額を入力できます')
     }
     if (cur.version !== input.expectedVersion) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
@@ -337,7 +404,8 @@ export function createApp() {
   app.post('/api/exchanges', async (c) => {
     const input = await parse(c, exchangeInputSchema)
     const { db, trip, members } = await loadTrip(c)
-    if (!members.some((m) => m.id === input.ownerId)) throw new ApiError(400, 'VALIDATION', '現金の所有者が不正です')
+    if (!members.some((m) => m.id === input.ownerId)) throw new ApiError(400, 'VALIDATION', '所有者が不正です')
+    if (input.sourceWalletId) await assertWalletInTrip(c, trip.id, input.sourceWalletId)
     const now = new Date().toISOString()
     await db
       .insert(t.exchanges)
@@ -349,6 +417,7 @@ export function createApp() {
         jpyPaid: input.jpyPaid,
         foreignAmount: input.foreignAmount,
         currency: input.currency,
+        sourceWalletId: input.sourceWalletId,
         memo: input.memo.trim(),
         version: 1,
         createdAt: now,
@@ -366,7 +435,8 @@ export function createApp() {
     if (input.id !== id) throw new ApiError(400, 'VALIDATION', 'IDが一致しません')
     if (input.expectedVersion === undefined) throw new ApiError(400, 'VALIDATION', 'バージョンが必要です')
     const { db, trip, members } = await loadTrip(c)
-    if (!members.some((m) => m.id === input.ownerId)) throw new ApiError(400, 'VALIDATION', '現金の所有者が不正です')
+    if (!members.some((m) => m.id === input.ownerId)) throw new ApiError(400, 'VALIDATION', '所有者が不正です')
+    if (input.sourceWalletId) await assertWalletInTrip(c, trip.id, input.sourceWalletId)
     const cur = (await db.select().from(t.exchanges).where(and(eq(t.exchanges.id, id), eq(t.exchanges.tripId, trip.id))))[0]
     if (!cur) throw new ApiError(404, 'NOT_FOUND', '両替履歴が見つかりません（削除された可能性があります）')
     if (cur.version !== input.expectedVersion) {
@@ -380,6 +450,7 @@ export function createApp() {
         jpyPaid: input.jpyPaid,
         foreignAmount: input.foreignAmount,
         currency: input.currency,
+        sourceWalletId: input.sourceWalletId,
         memo: input.memo.trim(),
         version: cur.version + 1,
         updatedAt: new Date().toISOString(),

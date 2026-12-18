@@ -12,6 +12,14 @@ export const members = sqliteTable('members', {
   sortOrder: integer('sort_order').notNull(),
 })
 
+export const wallets = sqliteTable('wallets', {
+  id: text('id').primaryKey(),
+  tripId: text('trip_id').notNull(),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+})
+
 export const expenses = sqliteTable(
   'expenses',
   {
@@ -20,7 +28,8 @@ export const expenses = sqliteTable(
     payerId: text('payer_id').notNull(),
     date: text('date').notNull(),
     title: text('title').notNull().default(''),
-    method: text('method', { enum: ['card', 'cash'] }).notNull(),
+    method: text('method', { enum: ['card', 'cash', 'wallet'] }).notNull(),
+    walletId: text('wallet_id'),
     currency: text('currency', { enum: ['JPY', 'EUR', 'CZK'] }).notNull(),
     amount: integer('amount').notNull(),
     confirmedJpy: integer('confirmed_jpy'),
@@ -42,6 +51,7 @@ export const exchanges = sqliteTable(
     jpyPaid: integer('jpy_paid').notNull(),
     foreignAmount: integer('foreign_amount').notNull(),
     currency: text('currency', { enum: ['EUR', 'CZK'] }).notNull(),
+    sourceWalletId: text('source_wallet_id'),
     memo: text('memo').notNull().default(''),
     version: integer('version').notNull().default(1),
     createdAt: text('created_at').notNull(),
