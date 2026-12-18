@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "tabiwari",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5c653620-76c0-40bc-bd66-9ce802caa3fc",
       "migrations_dir": "migrations"
     }
   ],
