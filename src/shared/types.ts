@@ -1,3 +1,4 @@
+import type { KotDraw } from './kot'
 import type { Currency, ForeignCurrency } from './money'
 
 export type PayMethod = 'card' | 'cash' | 'wallet'
@@ -40,6 +41,9 @@ export interface Expense {
   createdAt: string
   updatedAt: string
 }
+
+/** POST /api/expenses のレスポンス。kot は新規登録のときだけ付く（抽選に失敗した場合は無い） */
+export type CreatedExpense = Expense & { kot?: KotDraw }
 
 export interface Exchange {
   id: string

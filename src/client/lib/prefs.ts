@@ -8,6 +8,7 @@ const K = {
   method: 'tabiwari.lastMethod',
   exchangeCurrency: 'tabiwari.lastExchangeCurrency',
   wallet: 'tabiwari.lastWallet',
+  kotPlay: 'tabiwari.kotPlay',
 }
 
 function read(key: string): string | null {
@@ -43,6 +44,9 @@ export const prefs = {
   setMethod: (m: PayMethod) => write(K.method, m),
   getExchangeCurrency: (): 'EUR' | 'CZK' => (read(K.exchangeCurrency) === 'CZK' ? 'CZK' : 'EUR'),
   setExchangeCurrency: (c: 'EUR' | 'CZK') => write(K.exchangeCurrency, c),
+  /** コットの演出を再生するか（この端末の設定。未設定はオン）。オフでも図鑑への発見は記録される */
+  getKotPlay: (): boolean => read(K.kotPlay) !== '0',
+  setKotPlay: (on: boolean) => write(K.kotPlay, on ? '1' : '0'),
 }
 
 /** 入力途中のデータを端末に一時保存するフック。保存成功後は clear() で破棄する。 */
