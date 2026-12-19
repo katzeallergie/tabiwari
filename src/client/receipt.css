@@ -1,0 +1,286 @@
+/* 未確定の路線（コットが歩く）と、旅のレシート（紙が送り出される）の見た目。
+   猫の絵は /public/kot のスプライトだけを使う。ここでは「コマ送り」と紙・印の動きだけを定義する。 */
+
+/* ---- スプライトのコマ送り（横並びの n コマを 0〜100% で切り替える） ---- */
+@keyframes kot-frames {
+  from {
+    background-position: 0% 0;
+  }
+  to {
+    background-position: 100% 0;
+  }
+}
+.kot-frames-walk {
+  animation: kot-frames 640ms steps(8, jump-none) infinite;
+}
+.kot-frames-run {
+  animation: kot-frames 460ms steps(8, jump-none) infinite;
+}
+/* 眠る猫: 4 コマをゆっくり往復させて呼吸に見せる */
+.kot-frames-sleep {
+  animation: kot-frames 3600ms steps(4, jump-none) infinite alternate;
+}
+
+/* ---- 未確定の路線 ---- */
+.route-mover {
+  will-change: transform;
+}
+
+/* ---- 旅のレシート ---- */
+.rc-sheet {
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgb(255 255 255 / 0.07), transparent 60%),
+    var(--color-rail-dark);
+}
+
+/* 紙が出てくる口。紙より手前に置き、下に影を落として「挟まっている」ように見せる */
+.rc-slot {
+  position: relative;
+  z-index: 2;
+  height: 14px;
+  margin: 0 12px;
+  border-radius: 9999px;
+  background: linear-gradient(#0b1512, #1d2824 55%, #0b1512);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.12) inset,
+    0 5px 8px rgb(0 0 0 / 0.35);
+}
+.rc-slot::after {
+  content: '';
+  position: absolute;
+  inset: 5px 10px;
+  border-radius: 9999px;
+  background: #000;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.1);
+}
+
+.rc-scroll {
+  margin-top: -7px;
+  padding-top: 7px;
+}
+
+/* 送り出し: 1/6 ずつ「カチッ」と進む。各ステップは短い減速、間に一瞬の停止 */
+@keyframes rc-print {
+  0% {
+    transform: translateY(-100%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  11% {
+    transform: translateY(-83.333%);
+  }
+  16.667% {
+    transform: translateY(-83.333%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  27.667% {
+    transform: translateY(-66.667%);
+  }
+  33.333% {
+    transform: translateY(-66.667%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  44.333% {
+    transform: translateY(-50%);
+  }
+  50% {
+    transform: translateY(-50%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  61% {
+    transform: translateY(-33.333%);
+  }
+  66.667% {
+    transform: translateY(-33.333%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  77.667% {
+    transform: translateY(-16.667%);
+  }
+  83.333% {
+    transform: translateY(-16.667%);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  94.333% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+.rc-paper[data-phase='print'] {
+  animation: rc-print 900ms linear both;
+}
+
+.rc-paper {
+  --rc-paper: #fbfaf4;
+  position: relative;
+  filter: drop-shadow(0 8px 12px rgb(0 0 0 / 0.3));
+}
+.rc-body {
+  background: var(--rc-paper);
+  color: var(--color-ink);
+  /* 区切りの継ぎ目（端数ピクセルの細い線）を消す */
+  box-shadow: 0 1px 0 var(--rc-paper), 0 -1px 0 var(--rc-paper);
+}
+/* ぎざぎざの切り口（上下）。三角形を円錐グラデーションで並べる */
+.rc-teeth-top,
+.rc-teeth-bottom {
+  height: 7px;
+  background-size: 14px 7px;
+  background-repeat: repeat-x;
+}
+.rc-teeth-top {
+  background-image: conic-gradient(from 135deg at 50% 0, var(--rc-paper) 90deg, #0000 0);
+}
+.rc-teeth-bottom {
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--rc-paper) 90deg, #0000 0);
+}
+
+.rc-rule {
+  border: 0;
+  border-top: 1.5px dashed rgb(23 32 29 / 0.28);
+}
+/* ミシン目: 点線の両端に半円の欠け */
+.rc-tear {
+  position: relative;
+  height: 14px;
+}
+.rc-tear::before,
+.rc-tear::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--color-rail-dark);
+}
+.rc-tear::before {
+  left: -7px;
+}
+.rc-tear::after {
+  right: -7px;
+}
+.rc-tear > span {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  border-top: 2px dashed rgb(23 32 29 / 0.22);
+}
+
+.rc-leader {
+  flex: 1 1 0;
+  min-width: 10px;
+  align-self: flex-end;
+  margin-bottom: 0.32em;
+  border-bottom: 1.5px dotted rgb(23 32 29 / 0.4);
+}
+
+/* 差額の矢印。線＋三角 */
+.rc-arrow {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 20px;
+  height: 2px;
+  background: var(--color-ink);
+  border-radius: 1px;
+}
+.rc-arrow::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  border: 5px solid transparent;
+  border-left: 8px solid var(--color-ink);
+  border-right: 0;
+  transform: translateY(-50%);
+}
+
+/* 棒グラフ（細い）。長さは transform: scaleX で動かす */
+.rc-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgb(23 32 29 / 0.09);
+}
+.rc-bar > span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  border-radius: 9999px;
+}
+
+/* バーコード風の飾り（意味のあるデータではない） */
+.rc-barcode {
+  height: 34px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-ink) 0 2px,
+    transparent 2px 4px,
+    var(--color-ink) 4px 5px,
+    transparent 5px 8px,
+    var(--color-ink) 8px 11px,
+    transparent 11px 12px,
+    var(--color-ink) 12px 13px,
+    transparent 13px 17px,
+    var(--color-ink) 17px 19px,
+    transparent 19px 21px
+  );
+  opacity: 0.85;
+}
+
+/* 「金額確定」の印 */
+.rc-stamp {
+  opacity: 0;
+  transform: scale(1.5) rotate(-8deg);
+}
+.rc-stamp[data-phase='stamp'] {
+  animation: rc-stamp-in 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.rc-stamp[data-phase='done'] {
+  opacity: 0.85;
+  transform: rotate(-8deg);
+}
+@keyframes rc-stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(-14deg);
+  }
+  55% {
+    opacity: 0.9;
+    transform: scale(0.93) rotate(-7deg);
+  }
+  78% {
+    opacity: 0.85;
+    transform: scale(1.04) rotate(-8.5deg);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1) rotate(-8deg);
+  }
+}
+
+/* 眠る猫の「z」 */
+.rc-z {
+  position: absolute;
+  font-family: var(--font-num);
+  font-weight: 700;
+  color: var(--color-muted);
+  opacity: 0.6;
+  animation: rc-z 3200ms ease-in-out infinite;
+}
+@keyframes rc-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px) scale(0.8);
+  }
+  30% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -12px) scale(1.1);
+  }
+}

@@ -1,12 +1,36 @@
 import { useSyncExternalStore } from 'react'
+import type { Currency } from '@shared/money'
+import { prefs } from './prefs'
 
-export interface ToastState {
+interface ToastBase {
   id: number
-  message: string
   leaving: boolean
 }
+/** これまでの黒いピル（削除メッセージなど） */
+export interface TextToast extends ToastBase {
+  kind: 'text'
+  message: string
+}
+/** 登録できたことを知らせる紙の切符。猫（catId）は設定オフ・再送・抽選なしのとき null */
+export interface TicketToast extends ToastBase {
+  kind: 'ticket'
+  expenseId: string
+  title: string
+  amount: number
+  currency: Currency
+  firstTime: boolean
+  catId: string | null
+}
+/** 「すべて確定しました」の切符 */
+export interface DoneToast extends ToastBase {
+  kind: 'done'
+  catId: string | null
+}
+export type ToastState = TextToast | TicketToast | DoneToast
 
 const VISIBLE_MS = 2400
+const TICKET_VISIBLE_MS = 2600
+const DONE_VISIBLE_MS = 2200
 const EXIT_MS = 160
 
 let current: ToastState | null = null
@@ -19,15 +43,41 @@ function emit(next: ToastState | null): void {
   listeners.forEach((l) => l())
 }
 
-/** トーストを出す。同時に出るのは 1 つだけで、新しいものが古いものを置き換える。 */
-export function showToast(message: string): void {
+/** 同時に出るのは 1 つだけ。新しいものは古いものを（その演出ごと）すぐ置き換える。 */
+function present(make: (id: number, leaving: boolean) => ToastState, visibleMs: number): void {
   timers.forEach(clearTimeout)
   const id = ++seq
-  emit({ id, message, leaving: false })
-  timers = [
-    setTimeout(() => emit({ id, message, leaving: true }), VISIBLE_MS),
-    setTimeout(() => emit(null), VISIBLE_MS + EXIT_MS),
-  ]
+  emit(make(id, false))
+  timers = [setTimeout(() => emit(make(id, true)), visibleMs), setTimeout(() => emit(null), visibleMs + EXIT_MS)]
+}
+
+export function showToast(message: string): void {
+  present((id, leaving) => ({ kind: 'text', id, leaving, message }), VISIBLE_MS)
+}
+
+export interface RecordedTicket {
+  expenseId: string
+  title: string
+  amount: number
+  currency: Currency
+  firstTime: boolean
+  /** 再生する演出 id。null なら切符だけ */
+  effectId: string | null
+}
+
+/** 新規登録に成功したときの切符。演出の設定がオフなら猫は出さない（切符は必ず出る） */
+export function showRecordedTicket(t: RecordedTicket): void {
+  const catId = prefs.getKotPlay() ? t.effectId : null
+  present(
+    (id, leaving) => ({ kind: 'ticket', id, leaving, expenseId: t.expenseId, title: t.title, amount: t.amount, currency: t.currency, firstTime: t.firstTime, catId }),
+    TICKET_VISIBLE_MS,
+  )
+}
+
+/** 未確定がすべて確定したときの切符 */
+export function showCompletionTicket(): void {
+  const catId = prefs.getKotPlay() ? 'cheer' : null
+  present((id, leaving) => ({ kind: 'done', id, leaving, catId }), DONE_VISIBLE_MS)
 }
 
 function subscribe(l: () => void): () => void {
@@ -52,3 +102,4 @@ export function deletedExpenseMessage(title: string): string {
   const t = title.trim()
   return t ? `「${truncateTitle(t)}」を削除しました` : '支出を削除しました'
 }
+

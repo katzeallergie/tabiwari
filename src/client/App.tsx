@@ -9,6 +9,7 @@ import { ExchangesPage } from '@/pages/Exchanges'
 import { ExpenseFormPage } from '@/pages/ExpenseForm'
 import { LoginPage, ViewerPicker } from '@/pages/Gate'
 import { HomePage } from '@/pages/Home'
+import { KotPage } from '@/pages/Kot'
 import { PendingPage } from '@/pages/Pending'
 import { SettingsPage } from '@/pages/Settings'
 
@@ -36,6 +37,7 @@ export function App() {
           <ExpenseFormPage />
         </Route>
         <Route path="/expense/:id">{(p) => <ExpenseFormPage id={p.id} />}</Route>
+        <Route path="/kot" component={KotPage} />
         <Route>
           <Shell pendingCount={pendingCount} />
         </Route>

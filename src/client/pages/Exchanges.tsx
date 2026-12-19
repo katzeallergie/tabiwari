@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog, Sheet } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
+import { markOwnAction } from '@/lib/completion'
 import { setFlash, takeFlashEntry, useScrollToFlash, type FlashEntry } from '@/lib/flash'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
@@ -295,6 +296,7 @@ function ExchangeSheet({
     try {
       if (existing) await api.put(`/api/exchanges/${existing.id}`, parsed.data)
       else await api.post('/api/exchanges', parsed.data)
+      markOwnAction()
       prefs.setExchangeCurrency(f.currency)
       draft.clear()
       // 先にシートを閉じ、行が現れるタイミングで強調が始まるようにする

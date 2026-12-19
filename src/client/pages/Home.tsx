@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { Plus, Receipt } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'wouter'
@@ -6,6 +6,7 @@ import { settlementMessage } from '@shared/calc'
 import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
 import { Collapsible } from '@/components/Collapsible'
+import { ReceiptSheet } from '@/components/ReceiptSheet'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
 import { useMountFlash, useScrollToFlash } from '@/lib/flash'
 import { useLoaded } from '@/lib/store'
@@ -49,6 +50,7 @@ function ExpenseRow({
 export function HomePage() {
   const [, navigate] = useLocation()
   const [sheet, setSheet] = useState<RowActionTarget | null>(null)
+  const [receiptOpen, setReceiptOpen] = useState(false)
   const leaving = useLeaving()
   const flash = useMountFlash()
   useScrollToFlash(flash)
@@ -102,11 +104,21 @@ export function HomePage() {
 
         <section aria-label="精算" className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_6px_16px_rgba(23,32,29,0.10)]">
           <span className="absolute inset-y-0 left-0 w-1.5 bg-ticket" aria-hidden />
-          <div className="py-5 pl-7 pr-5">
+          <div className="pb-1 pl-7 pr-5 pt-5">
             <p className={cn('text-[15px] font-semibold', msgColor)}>{msg.text}</p>
             <p className={cn('mt-1 font-num text-[52px] font-bold leading-none tracking-[-0.01em] tabular-nums', msg.kind === 'none' ? 'text-muted' : 'text-ink')}>
               {msg.kind === 'none' ? '¥0' : formatJpy(settleAmount)}
             </p>
+          </div>
+          <div className="flex justify-end pb-1 pl-7 pr-2">
+            <button
+              type="button"
+              onClick={() => setReceiptOpen(true)}
+              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold text-rail active:bg-rail-soft"
+            >
+              <Receipt className="h-4 w-4" aria-hidden />
+              旅のレシート
+            </button>
           </div>
           {showStub && (
             <>
@@ -221,6 +233,8 @@ export function HomePage() {
           )}
         </section>
       </main>
+
+      <ReceiptSheet open={receiptOpen} onOpenChange={setReceiptOpen} />
 
       <RowActionSheet
         target={sheet}

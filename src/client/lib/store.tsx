@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { summarize, type Summary } from '@shared/calc'
+import { remainingCount, shouldCelebrateCompletion } from '@shared/journey'
 import type { AppState } from '@shared/types'
 import { api, ApiError, UNAUTHORIZED_EVENT } from './api'
+import { consumeOwnAction, emitCompletion } from './completion'
 import { prefs } from './prefs'
 
 type Auth = 'checking' | 'out' | 'in'
@@ -29,12 +31,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [viewerId, setViewerId] = useState<string | null>(() => prefs.getViewer())
 
+  // 直前に取得できた未確定の残数（初回は null）と、最新の取得の通し番号
+  const prevRemaining = useRef<number | null>(null)
+  const fetchSeq = useRef(0)
+
   const fetchState = useCallback(async () => {
+    const seq = ++fetchSeq.current
     try {
       const s = await api.get<AppState>('/api/state')
+      // 後から始まった取得があるなら、古い結果は捨てる（印の消費と残数の比較を最新の取得に揃える）
+      if (seq !== fetchSeq.current) return
+      // 「すべて確定しました」: 自分の操作で残数が正からゼロになったときだけ
+      const nextRemaining = remainingCount(summarize(s).counts)
+      const ownAction = consumeOwnAction()
+      const celebrate = shouldCelebrateCompletion({
+        prevRemaining: prevRemaining.current,
+        nextRemaining,
+        ownAction,
+        fetchOk: true,
+        expenseCount: s.expenses.length,
+      })
+      prevRemaining.current = nextRemaining
       setState(s)
       setLoadError(null)
       setAuth('in')
+      if (celebrate) emitCompletion()
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setAuth('out')
       else setLoadError(e instanceof Error ? e.message : '読み込みに失敗しました')
@@ -87,6 +108,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       await api.post('/api/logout')
     } finally {
+      prevRemaining.current = null
       setState(null)
       setAuth('out')
     }

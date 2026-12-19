@@ -1,10 +1,15 @@
+import { ChevronRight } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { Link } from 'wouter'
 import { parseRateMicro, rateMicroToInput, type ForeignCurrency } from '@shared/money'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
 import { downloadCsv, exchangesCsv, expensesCsv } from '@/lib/csv'
+import { useKotCollection } from '@/lib/kotCollection'
+import { discoveredCount, KOT_TOTAL } from '@/lib/kotTicket'
+import { prefs } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
 import { cn, localDateString } from '@/lib/utils'
 
@@ -157,6 +162,49 @@ function AddWallet({ onAdded }: { onAdded: () => Promise<void> }) {
   )
 }
 
+function KotSection() {
+  const [on, setOn] = useState(() => prefs.getKotPlay())
+  const { data, error } = useKotCollection()
+  const count = data ? discoveredCount(data.found) : null
+  return (
+    <Section title="コット">
+      <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
+        <div className="min-w-0">
+          <p id="kot-play-label" className="font-semibold">
+            コットの演出
+          </p>
+          <p className="text-[13px] text-muted">この端末だけの設定です。</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby="kot-play-label"
+          onClick={() => {
+            prefs.setKotPlay(!on)
+            setOn(!on)
+          }}
+          className="-mr-2 flex h-11 shrink-0 items-center gap-2 rounded-full px-2"
+        >
+          <span className="w-7 text-right text-[13px] font-semibold text-muted">{on ? 'オン' : 'オフ'}</span>
+          <span className="kot-switch" aria-hidden />
+        </button>
+      </div>
+      <Link href="/kot" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 active:bg-paper">
+        <span className="font-semibold">コット図鑑</span>
+        <span className="flex shrink-0 items-center gap-1 text-muted">
+          <span className="font-num text-[17px] font-semibold tabular-nums text-ink">{count === null ? (error ? '–' : '…') : count}</span>
+          <span className="font-num text-[17px] tabular-nums"> / {KOT_TOTAL}</span>
+          <ChevronRight className="h-5 w-5" />
+        </span>
+      </Link>
+      <p className="px-4 py-3 text-[13px] text-muted">
+        支出を削除しても、出会ったコットは図鑑に残ります。演出のオン・オフは再生だけに関わり、図鑑には影響しません。
+      </p>
+    </Section>
+  )
+}
+
 export function SettingsPage() {
   const { state, summary, viewerId, setViewer, refresh, logout, loadError } = useLoaded()
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -173,6 +221,8 @@ export function SettingsPage() {
             <Segmented value={viewerId} options={members.map((m) => ({ value: m.id, label: m.name }))} onChange={setViewer} />
           </div>
         </Section>
+
+        <KotSection />
 
         <Section title="旅行とメンバー">
           <SaveRow

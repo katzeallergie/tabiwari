@@ -2,19 +2,23 @@ import { ChevronLeft, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'wouter'
 import { detectPreset, presetShares, type SharePreset } from '@shared/calc'
+import { kotById } from '@shared/kot'
 import { decimals, minorToInput, parseMinor, SYMBOL, type Currency } from '@shared/money'
 import { expenseInputSchema } from '@shared/schemas'
 import type { Expense, PayMethod } from '@shared/types'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { preloadSprite } from '@/components/KotSprite'
 import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
+import { markOwnAction } from '@/lib/completion'
 import { setFlash } from '@/lib/flash'
+import { parseKot } from '@/lib/kotTicket'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
-import { deletedExpenseMessage, showToast } from '@/lib/toast'
+import { deletedExpenseMessage, showRecordedTicket, showToast } from '@/lib/toast'
 import { localDateString } from '@/lib/utils'
 
 interface Form {
@@ -180,7 +184,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       amount: amountMinor,
       confirmedJpy: canConfirm ? confirmedJpy : null,
       shares: presetShares(form.preset, members),
-      ...(existing ? { expectedVersion: baseVersion } : {}),
+      ...(existing ? { expectedVersion: baseVersion } : { localHour: new Date().getHours() }),
     }
     const parsed = expenseInputSchema.safeParse(payload)
     if (!parsed.success) {
@@ -189,15 +193,36 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
     }
     setSaving(true)
     try {
+      let created: unknown = null
       if (existing) await api.put(`/api/expenses/${existing.id}`, parsed.data)
-      else await api.post('/api/expenses', parsed.data)
+      else created = await api.post<unknown>('/api/expenses', parsed.data)
       prefs.setCurrency(form.currency)
       prefs.setMethod(form.method)
       if (isWallet) prefs.setWallet(form.walletId)
       draft.clear()
       setFlash(form.id, !existing)
+      // 自分の編集で未確定がなくなったら「すべて確定しました」を出せるよう、集計の再取得の前に印を付ける
+      if (existing) markOwnAction()
+      // コットの演出は付加機能。ここから先で何が起きても、保存の成功を失敗にしない
+      const draw = existing ? null : parseKot(created)
+      const effect = draw?.fresh ? kotById(draw.effectId) : undefined
+      if (effect) void preloadSprite(effect.sprite, 2500)
       await refresh()
       navigate('/')
+      if (!existing) {
+        try {
+          showRecordedTicket({
+            expenseId: form.id,
+            title: form.title,
+            amount: amountMinor,
+            currency: form.currency,
+            firstTime: draw?.fresh === true && draw.firstTime,
+            effectId: effect?.id ?? null,
+          })
+        } catch {
+          /* 切符が出せなくても保存は成功している */
+        }
+      }
     } catch (e) {
       const err = e instanceof ApiError ? e : null
       setError({ message: err?.message ?? '保存に失敗しました', conflict: err?.code === 'CONFLICT' })

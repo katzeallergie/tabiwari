@@ -167,9 +167,12 @@ body {
 .collapsible {
   display: grid;
   grid-template-rows: 1fr;
+  /* 列を内容の幅に合わせて広げない。広がると狭い画面で行が右にはみ出し、金額が切れる */
+  grid-template-columns: minmax(0, 1fr);
 }
 .collapsible > * {
   min-height: 0;
+  min-width: 0;
 }
 .collapsible[data-leaving='true'] {
   pointer-events: none;
