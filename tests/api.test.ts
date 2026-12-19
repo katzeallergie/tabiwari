@@ -10,7 +10,7 @@ const B = '00000000-0000-4000-8000-0000000000a2'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
 
-const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql']
 
 /** コメント行を除いて文ごとに実行する（マイグレーションは文字列リテラル内に ; を含まない） */
 async function applyMigration(db: { prepare(q: string): { run(): Promise<unknown> } }, file: string) {
@@ -27,7 +27,9 @@ async function applyMigration(db: { prepare(q: string): { run(): Promise<unknown
 
 let mf: Miniflare
 let env: Env
-const app = createApp()
+/** コットの抽選に使う乱数。テストごとに差し替える */
+let rngImpl: () => number = Math.random
+const app = createApp({ rng: () => rngImpl() })
 
 async function reset() {
   const db = env.DB
@@ -36,7 +38,9 @@ async function reset() {
     db.prepare('DELETE FROM currency_exchanges'),
     db.prepare('DELETE FROM exchange_rate_settings'),
     db.prepare('DELETE FROM wallets'),
+    db.prepare('DELETE FROM kot_draws'),
   ])
+  rngImpl = Math.random
 }
 
 beforeAll(async () => {
@@ -99,6 +103,7 @@ describe('認証', () => {
     const targets: [string, string][] = [
       ['GET', '/api/state'],
       ['GET', '/api/session'],
+      ['GET', '/api/kot'],
       ['POST', '/api/expenses'],
       ['PUT', `/api/expenses/${crypto.randomUUID()}`],
       ['PUT', `/api/expenses/${crypto.randomUUID()}/confirm`],

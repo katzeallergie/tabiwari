@@ -1,5 +1,5 @@
-import { and, asc, eq } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/d1'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { Hono, type Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
@@ -17,7 +17,8 @@ import {
   walletInputSchema,
   walletRenameSchema,
 } from '../shared/schemas'
-import type { AppState, Exchange, Expense } from '../shared/types'
+import { conditionTags, isKotId, pickKot, type KotCollection, type KotDraw } from '../shared/kot'
+import type { AppState, Exchange, Expense, PayMethod } from '../shared/types'
 import { checkPasscode, SESSION_MAX_AGE_SEC, signSession, verifySession } from './auth'
 import * as t from './db/schema'
 
@@ -95,7 +96,41 @@ function rowToExchange(r: typeof t.exchanges.$inferSelect): Exchange {
   }
 }
 
-export function createApp() {
+/**
+ * 新しい支出に対するコットの抽選と保存。
+ * - 抽選するのは「このリクエストで支出が新規に作られたとき」だけ（再送・既存支出への遡及抽選はしない）
+ * - expense_id の UNIQUE 制約で、同時に呼ばれても 1 支出につき最大 1 件
+ * - 再送で既に抽選済みなら、その結果を fresh: false で返す（クライアントは再演しない）
+ */
+async function drawKot(
+  db: DrizzleD1Database,
+  expenseId: string,
+  created: boolean,
+  method: PayMethod,
+  localHour: number | undefined,
+  rng: () => number,
+): Promise<KotDraw | undefined> {
+  const existing = async (): Promise<KotDraw | undefined> => {
+    const row = (await db.select().from(t.kotDraws).where(eq(t.kotDraws.expenseId, expenseId)))[0]
+    return row && isKotId(row.effectId) ? { effectId: row.effectId, fresh: false, firstTime: false } : undefined
+  }
+  if (!created) return existing()
+
+  const recentRows = await db.select({ effectId: t.kotDraws.effectId }).from(t.kotDraws).orderBy(desc(t.kotDraws.seq)).limit(3)
+  const recent = recentRows.map((r) => r.effectId).reverse() // 古い順
+  const effect = pickKot(recent, conditionTags(method, localHour), rng)
+  const ins = await db
+    .insert(t.kotDraws)
+    .values({ expenseId, effectId: effect.id, createdAt: new Date().toISOString() })
+    .onConflictDoNothing()
+    .returning({ seq: t.kotDraws.seq })
+  if (ins.length === 0) return existing()
+  const first = (await db.select({ seq: sql<number>`min(${t.kotDraws.seq})` }).from(t.kotDraws).where(eq(t.kotDraws.effectId, effect.id)))[0]
+  return { effectId: effect.id, fresh: true, firstTime: Number(first?.seq) === ins[0].seq }
+}
+
+export function createApp(opts: { rng?: () => number } = {}) {
+  const rng = opts.rng ?? Math.random
   const app = new Hono<{ Bindings: Env }>()
 
   app.onError((err, c) => {
@@ -182,6 +217,17 @@ export function createApp() {
       rates: rates.map((r) => ({ currency: r.currency, rateMicro: r.rateMicro })),
     }
     return c.json(state)
+  })
+
+  /** ふたりで共有するコット図鑑。発見した演出と回数だけを返す（支出の内容は含まない） */
+  app.get('/api/kot', async (c) => {
+    const db = drizzle(c.env.DB)
+    const rows = await db
+      .select({ effectId: t.kotDraws.effectId, count: sql<number>`count(*)` })
+      .from(t.kotDraws)
+      .groupBy(t.kotDraws.effectId)
+    const found = rows.filter((r) => isKotId(r.effectId)).map((r) => ({ effectId: r.effectId, count: Number(r.count) }))
+    return c.json({ found } satisfies KotCollection)
   })
 
   app.put('/api/trip', async (c) => {
@@ -295,7 +341,7 @@ export function createApp() {
     const v = await normalizeExpense(c, trip.id, input, members.map((m) => m.id))
     const now = new Date().toISOString()
     // クライアント生成のIDで冪等化: 再送されても二重登録されない
-    await db
+    const inserted = await db
       .insert(t.expenses)
       .values({
         id: v.id,
@@ -314,9 +360,17 @@ export function createApp() {
         updatedAt: now,
       })
       .onConflictDoNothing()
+      .returning({ id: t.expenses.id })
     const row = (await db.select().from(t.expenses).where(and(eq(t.expenses.id, v.id), eq(t.expenses.tripId, trip.id))))[0]
     if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
-    return c.json(rowToExpense(row), 201)
+    // 演出（コット）は付加機能。失敗しても支出の保存結果はそのまま 201 で返し、再送や失敗表示を起こさない
+    let kot: KotDraw | undefined
+    try {
+      kot = await drawKot(db, v.id, inserted.length > 0, v.method, input.localHour, rng)
+    } catch (e) {
+      console.error('kot draw failed:', e instanceof Error ? e.message : 'unknown')
+    }
+    return c.json({ ...rowToExpense(row), ...(kot ? { kot } : {}) }, 201)
   })
 
   app.put('/api/expenses/:id', async (c) => {

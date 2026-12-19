@@ -60,6 +60,14 @@ export const exchanges = sqliteTable(
   (t) => [index('exchanges_trip_date_idx').on(t.tripId, t.date)],
 )
 
+/** コット図鑑の抽選結果。支出の内容は持たず、支出を削除しても残す（外部キーなし）。 */
+export const kotDraws = sqliteTable('kot_draws', {
+  seq: integer('seq').primaryKey({ autoIncrement: true }),
+  expenseId: text('expense_id').notNull().unique(),
+  effectId: text('effect_id').notNull(),
+  createdAt: text('created_at').notNull(),
+})
+
 export const rateSettings = sqliteTable(
   'exchange_rate_settings',
   {

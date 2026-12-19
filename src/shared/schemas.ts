@@ -28,6 +28,8 @@ export const expenseInputSchema = z.object({
   shares: z.record(z.string(), z.number().int().min(0).max(100)),
   /** 更新時のみ: 編集開始時のバージョン（同時編集の検知） */
   expectedVersion: z.number().int().min(1).optional(),
+  /** 新規登録時のみ: 端末の現地時刻（0〜23）。コットの時間帯条件に使う。保存はしない */
+  localHour: z.number().int().min(0).max(23).optional(),
 })
 export type ExpenseInput = z.infer<typeof expenseInputSchema>
 
