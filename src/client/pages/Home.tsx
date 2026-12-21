@@ -1,14 +1,16 @@
-import { Plus, Receipt } from 'lucide-react'
-import { useState } from 'react'
+import { ChartPie, ChevronRight, Plus, Receipt } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'wouter'
 import { settlementMessage } from '@shared/calc'
 import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
+import { CategoryMark } from '@/components/ClassifyPickers'
 import { Collapsible } from '@/components/Collapsible'
 import { ReceiptSheet } from '@/components/ReceiptSheet'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
 import { useMountFlash, useScrollToFlash } from '@/lib/flash'
+import { clearReturnTo } from '@/lib/reportView'
 import { useLoaded } from '@/lib/store'
 import { useLeaving } from '@/lib/useLeaving'
 import { useTweenedNumber } from '@/lib/useTweenedNumber'
@@ -52,12 +54,14 @@ export function HomePage() {
   const [sheet, setSheet] = useState<RowActionTarget | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
   const leaving = useLeaving()
+  useEffect(() => clearReturnTo(), [])
   const flash = useMountFlash()
   useScrollToFlash(flash)
   const { state, summary, viewerId, nameOf, loadError, refresh } = useLoaded()
   const { firm, withProvisional, counts, pendingByCurrency } = summary
   const members = [...state.members].sort((a, b) => a.sortOrder - b.sortOrder)
   const viewer = state.members.find((m) => m.id === viewerId)!
+  const categoryById = new Map(state.categories.map((c) => [c.id, c]))
   const waiting = counts.provisional + counts.pending
   const pendingText = (Object.entries(pendingByCurrency) as [Currency, number][])
     .map(([c, v]) => formatMoney(v, c))
@@ -179,6 +183,15 @@ export function HomePage() {
           </table>
         </section>
 
+        <Link
+          href="/report"
+          className="-mt-2 flex min-h-12 items-center gap-3 rounded-[14px] border border-line bg-surface px-4 text-[15px] font-bold active:bg-paper"
+        >
+          <ChartPie className="h-5 w-5 shrink-0 text-rail" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">レポートで内訳を見る</span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-muted" aria-hidden />
+        </Link>
+
         <section>
           <h2 className="mb-2 flex items-baseline gap-2 px-1 text-[15px] font-bold">
             支出履歴
@@ -211,7 +224,12 @@ export function HomePage() {
                           <Avatar name={nameOf(e.payerId)} index={indexOf(e.payerId)} />
                           <div className="min-w-0 flex-1">
                             <p className={cn('truncate text-[15px] font-semibold', !e.title && 'text-muted')}>{e.title || '名称なし'}</p>
-                            <p className="truncate text-[13px] text-muted">{methodLabel(e, state.wallets)}</p>
+                            <p className="flex items-center gap-1.5 text-[13px] text-muted">
+                              {e.categoryId && categoryById.get(e.categoryId) && <CategoryMark category={categoryById.get(e.categoryId)!} />}
+                              <span className="truncate">
+                                {[e.categoryId ? categoryById.get(e.categoryId)?.name : null, methodLabel(e, state.wallets)].filter(Boolean).join(' · ')}
+                              </span>
+                            </p>
                           </div>
                           <div className="shrink-0 text-right">
                             <p className="whitespace-nowrap font-num text-base font-semibold tabular-nums">{formatMoney(e.amount, e.currency)}</p>

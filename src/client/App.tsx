@@ -4,13 +4,18 @@ import { useHashLocation } from 'wouter/use-hash-location'
 import { ErrorBox, Spinner } from '@/components/common'
 import { BottomNav } from '@/components/Nav'
 import { ToastHost } from '@/components/Toast'
+import { noteLocation } from '@/lib/navOrigin'
 import { useStore } from '@/lib/store'
+import { ClassifyPage } from '@/pages/Classify'
+import { ClassifyFlowPage } from '@/pages/ClassifyFlow'
 import { ExchangesPage } from '@/pages/Exchanges'
 import { ExpenseFormPage } from '@/pages/ExpenseForm'
 import { LoginPage, ViewerPicker } from '@/pages/Gate'
 import { HomePage } from '@/pages/Home'
 import { KotPage } from '@/pages/Kot'
+import { ManagePage } from '@/pages/Manage'
 import { PendingPage } from '@/pages/Pending'
+import { ReportPage } from '@/pages/Report'
 import { SettingsPage } from '@/pages/Settings'
 
 export function App() {
@@ -37,7 +42,10 @@ export function App() {
           <ExpenseFormPage />
         </Route>
         <Route path="/expense/:id">{(p) => <ExpenseFormPage id={p.id} />}</Route>
+        <Route path="/classify/flow" component={ClassifyFlowPage} />
+        <Route path="/classify" component={ClassifyPage} />
         <Route path="/kot" component={KotPage} />
+        <Route path="/manage" component={ManagePage} />
         <Route>
           <Shell pendingCount={pendingCount} />
         </Route>
@@ -51,6 +59,7 @@ function Shell({ pendingCount }: { pendingCount: number }) {
     <>
       <Switch>
         <Route path="/" component={HomePage} />
+        <Route path="/report" component={ReportPage} />
         <Route path="/exchanges" component={ExchangesPage} />
         <Route path="/pending" component={PendingPage} />
         <Route path="/settings" component={SettingsPage} />
@@ -79,6 +88,7 @@ function ScrollManager() {
 
   useLayoutEffect(() => {
     current.current = loc
+    noteLocation(loc)
     const saved = loc.startsWith('/expense') ? 0 : (positions.current.get(loc) ?? 0)
     window.scrollTo(0, saved)
   }, [loc])

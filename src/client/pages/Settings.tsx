@@ -246,6 +246,17 @@ export function SettingsPage() {
           ))}
         </Section>
 
+        <Section title="分類" helper="エリア・カテゴリ・タグを追加、並べ替え、アーカイブできます。">
+          <Link href="/manage" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 active:bg-paper">
+            <span className="font-semibold">分類の管理</span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted" />
+          </Link>
+          <Link href="/classify" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 active:bg-paper">
+            <span className="font-semibold">支出をまとめて分類</span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted" />
+          </Link>
+        </Section>
+
         <Section title="カードの仮レート" helper="請求額が分かるまでの目安（1単位あたりの円）。">
           {(['EUR', 'CZK'] as const).map((c) => (
             <SaveRow

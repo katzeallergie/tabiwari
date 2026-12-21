@@ -7,10 +7,12 @@ import type { AppState, Expense } from '../src/shared/types'
 
 const A = '00000000-0000-4000-8000-0000000000a1'
 const B = '00000000-0000-4000-8000-0000000000a2'
+/** 新規登録にはカテゴリが必要。テスト用に直接投入したカテゴリ */
+const CAT = '00000000-0000-4000-8000-0000000ca001'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
 
-const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql']
 
 /** コメント行を除いて文ごとに実行する（マイグレーションは文字列リテラル内に ; を含まない） */
 async function applyMigration(db: { prepare(q: string): { run(): Promise<unknown> } }, file: string) {
@@ -51,6 +53,10 @@ beforeAll(async () => {
   })
   const db = await mf.getD1Database('DB')
   for (const file of MIGRATIONS) await applyMigration(db, file)
+  await db
+    .prepare("INSERT INTO categories (id, trip_id, name, emoji, color, sort_order, created_at) SELECT ?, id, '食事', NULL, '#0f5a4b', 0, '2026-01-01T00:00:00.000Z' FROM trips LIMIT 1")
+    .bind(CAT)
+    .run()
   env = { DB: db as unknown as D1Database, PASSCODE: PASS, SESSION_SECRET: SECRET }
 })
 
@@ -91,6 +97,7 @@ const expenseBody = (over: Record<string, unknown> = {}) => ({
   amount: 2350,
   confirmedJpy: null,
   shares: { [A]: 50, [B]: 50 },
+  categoryId: CAT,
   ...over,
 })
 

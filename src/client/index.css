@@ -248,3 +248,35 @@ body {
     opacity: 0;
   }
 }
+
+/* ---- レポート: グラフの入場（短く控えめ。reduce 設定では上のグローバル規則で実質無効） ---- */
+.donut-arc {
+  transition:
+    stroke-width 160ms ease-out,
+    opacity 160ms ease-out;
+  animation: donut-in 520ms var(--ease-ios) backwards;
+}
+@keyframes donut-in {
+  from {
+    stroke-dasharray: 0 var(--c);
+  }
+}
+.day-bar,
+.hbar > span {
+  transform-origin: bottom;
+  animation: bar-grow 420ms var(--ease-ios) backwards;
+}
+.hbar > span {
+  transform-origin: left;
+  animation-name: bar-grow-x;
+}
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes bar-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}

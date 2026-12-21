@@ -1,10 +1,16 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { Hono, type Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ZodType } from 'zod'
 import {
+  archiveSchema,
+  areaInputSchema,
+  areaUpdateSchema,
+  categoryInputSchema,
+  categoryUpdateSchema,
+  classifyInputSchema,
   confirmInputSchema,
   exchangeInputSchema,
   expenseInputSchema,
@@ -12,13 +18,17 @@ import {
   loginSchema,
   memberInputSchema,
   rateInputSchema,
+  reorderSchema,
+  tagInputSchema,
+  tagUpdateSchema,
   tripInputSchema,
   validateShares,
   walletInputSchema,
   walletRenameSchema,
 } from '../shared/schemas'
+import { COMMON_AREA_FLAG, COMMON_AREA_NAME, nameKey, pickCategoryColor } from '../shared/classification'
 import { conditionTags, isKotId, pickKot, type KotCollection, type KotDraw } from '../shared/kot'
-import type { AppState, Exchange, Expense, PayMethod } from '../shared/types'
+import type { Area, AppState, Category, Exchange, Expense, PayMethod, Tag } from '../shared/types'
 import { checkPasscode, SESSION_MAX_AGE_SEC, signSession, verifySession } from './auth'
 import * as t from './db/schema'
 
@@ -62,7 +72,48 @@ async function parse<T>(c: AppContext, schema: ZodType<T>): Promise<T> {
   return r.data
 }
 
-function rowToExpense(r: typeof t.expenses.$inferSelect): Expense {
+function rowToArea(r: typeof t.areas.$inferSelect): Area {
+  return {
+    id: r.id,
+    kind: r.kind,
+    parentId: r.parentId,
+    name: r.name,
+    flag: r.flag,
+    note: r.note,
+    sortOrder: r.sortOrder,
+    archivedAt: r.archivedAt,
+  }
+}
+
+function rowToCategory(r: typeof t.categories.$inferSelect): Category {
+  return { id: r.id, name: r.name, emoji: r.emoji, color: r.color, sortOrder: r.sortOrder, archivedAt: r.archivedAt }
+}
+
+function rowToTag(r: typeof t.tags.$inferSelect): Tag {
+  return { id: r.id, name: r.name, emoji: r.emoji, sortOrder: r.sortOrder, archivedAt: r.archivedAt, lastUsedAt: r.lastUsedAt }
+}
+
+/** D1 は 1 クエリの束縛変数が 100 個までなので、IN 句は分割する */
+function chunk<T>(xs: T[], n = 40): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n))
+  return out
+}
+
+/** 旅行内の支出ID → タグID（タグの並び順）。旅行全体を一度に引く */
+async function tagIdMap(db: DrizzleD1Database, tripId: string): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({ expenseId: t.expenseTags.expenseId, tagId: t.expenseTags.tagId })
+    .from(t.expenseTags)
+    .innerJoin(t.tags, eq(t.tags.id, t.expenseTags.tagId))
+    .where(eq(t.tags.tripId, tripId))
+    .orderBy(asc(t.tags.sortOrder), asc(t.tags.createdAt), asc(t.tags.id))
+  const m = new Map<string, string[]>()
+  for (const r of rows) m.set(r.expenseId, [...(m.get(r.expenseId) ?? []), r.tagId])
+  return m
+}
+
+function rowToExpense(r: typeof t.expenses.$inferSelect, tagIds: string[] = []): Expense {
   return {
     id: r.id,
     payerId: r.payerId,
@@ -74,6 +125,9 @@ function rowToExpense(r: typeof t.expenses.$inferSelect): Expense {
     amount: r.amount,
     confirmedJpy: r.confirmedJpy,
     shares: JSON.parse(r.shares) as Record<string, number>,
+    areaId: r.areaId,
+    categoryId: r.categoryId,
+    tagIds,
     version: r.version,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -202,19 +256,26 @@ export function createApp(opts: { rng?: () => number } = {}) {
 
   app.get('/api/state', async (c) => {
     const { db, trip, members } = await loadTrip(c)
-    const [ex, xc, rates, walletRows] = await Promise.all([
+    const [ex, xc, rates, walletRows, areaRows, categoryRows, tagRows, tagMap] = await Promise.all([
       db.select().from(t.expenses).where(eq(t.expenses.tripId, trip.id)).orderBy(asc(t.expenses.date), asc(t.expenses.createdAt)),
       db.select().from(t.exchanges).where(eq(t.exchanges.tripId, trip.id)).orderBy(asc(t.exchanges.date), asc(t.exchanges.createdAt)),
       db.select().from(t.rateSettings).where(eq(t.rateSettings.tripId, trip.id)),
       db.select().from(t.wallets).where(eq(t.wallets.tripId, trip.id)).orderBy(asc(t.wallets.sortOrder), asc(t.wallets.createdAt)),
+      db.select().from(t.areas).where(eq(t.areas.tripId, trip.id)).orderBy(asc(t.areas.sortOrder), asc(t.areas.createdAt), asc(t.areas.id)),
+      db.select().from(t.categories).where(eq(t.categories.tripId, trip.id)).orderBy(asc(t.categories.sortOrder), asc(t.categories.createdAt), asc(t.categories.id)),
+      db.select().from(t.tags).where(eq(t.tags.tripId, trip.id)).orderBy(asc(t.tags.sortOrder), asc(t.tags.createdAt), asc(t.tags.id)),
+      tagIdMap(db, trip.id),
     ])
     const state: AppState = {
       trip: { id: trip.id, name: trip.name },
       members: members.map((m) => ({ id: m.id, name: m.name, sortOrder: m.sortOrder })),
       wallets: walletRows.map((w) => ({ id: w.id, name: w.name, sortOrder: w.sortOrder })),
-      expenses: ex.map(rowToExpense),
+      expenses: ex.map((r) => rowToExpense(r, tagMap.get(r.id))),
       exchanges: xc.map(rowToExchange),
       rates: rates.map((r) => ({ currency: r.currency, rateMicro: r.rateMicro })),
+      areas: areaRows.map(rowToArea),
+      categories: categoryRows.map(rowToCategory),
+      tags: tagRows.map(rowToTag),
     }
     return c.json(state)
   })
@@ -335,11 +396,62 @@ export function createApp(opts: { rng?: () => number } = {}) {
     return { ...input, walletId, confirmedJpy: canConfirm ? input.confirmedJpy : null }
   }
 
+  /**
+   * 分類の検証。同一旅行内のIDだけを許可し、アーカイブ済みは「新しく選ぶ」ことを拒否する
+   * （既に付いている値を残すのは可）。タグの重複は無視する。
+   */
+  async function checkClassification(
+    db: DrizzleD1Database,
+    tripId: string,
+    want: { areaId?: string | null; categoryId?: string | null; tagIds?: string[] },
+    current: { areaId: string | null; categoryId: string | null; tagIds: string[] },
+  ): Promise<{ tagIds: string[] | undefined }> {
+    if (want.areaId) {
+      const a = (await db.select().from(t.areas).where(and(eq(t.areas.id, want.areaId), eq(t.areas.tripId, tripId))))[0]
+      if (!a) throw new ApiError(400, 'VALIDATION', 'エリアが見つかりません')
+      if (a.kind === 'country') throw new ApiError(400, 'VALIDATION', 'エリアは都市または共通・移動を選んでください')
+      if (a.archivedAt && a.id !== current.areaId) throw new ApiError(400, 'VALIDATION', 'このエリアはアーカイブされています')
+    }
+    if (want.categoryId) {
+      const k = (await db.select().from(t.categories).where(and(eq(t.categories.id, want.categoryId), eq(t.categories.tripId, tripId))))[0]
+      if (!k) throw new ApiError(400, 'VALIDATION', 'カテゴリが見つかりません')
+      if (k.archivedAt && k.id !== current.categoryId) throw new ApiError(400, 'VALIDATION', 'このカテゴリはアーカイブされています')
+    }
+    if (want.tagIds === undefined) return { tagIds: undefined }
+    const ids = [...new Set(want.tagIds)]
+    if (ids.length > 0) {
+      const rows = await db.select().from(t.tags).where(and(eq(t.tags.tripId, tripId), inArray(t.tags.id, ids)))
+      if (rows.length !== ids.length) throw new ApiError(400, 'VALIDATION', 'タグが見つかりません')
+      if (rows.some((r) => r.archivedAt && !current.tagIds.includes(r.id))) {
+        throw new ApiError(400, 'VALIDATION', 'アーカイブされたタグは選べません')
+      }
+    }
+    return { tagIds: ids }
+  }
+
+  /** 支出のタグを置き換え、付けたタグの last_used_at を更新する */
+  async function replaceTags(db: DrizzleD1Database, expenseId: string, tagIds: string[], now: string, replace: boolean) {
+    const stmts = []
+    if (replace) stmts.push(db.delete(t.expenseTags).where(eq(t.expenseTags.expenseId, expenseId)))
+    if (tagIds.length > 0) {
+      stmts.push(db.insert(t.expenseTags).values(tagIds.map((tagId) => ({ expenseId, tagId }))).onConflictDoNothing())
+      stmts.push(db.update(t.tags).set({ lastUsedAt: now }).where(inArray(t.tags.id, tagIds)))
+    }
+    if (stmts.length > 0) await db.batch(stmts as [(typeof stmts)[0], ...(typeof stmts)[number][]])
+  }
+
   app.post('/api/expenses', async (c) => {
     const input = await parse(c, expenseInputSchema)
+    // 新規登録ではカテゴリ必須（既存の未分類支出の編集は PUT で null のまま保存できる）
+    if (!input.categoryId) throw new ApiError(400, 'VALIDATION', 'カテゴリを選択してください')
     const { db, trip, members } = await loadTrip(c)
     const v = await normalizeExpense(c, trip.id, input, members.map((m) => m.id))
     const now = new Date().toISOString()
+    // 再送（同じIDが登録済み）のときは、その後にアーカイブされた分類でも失敗させない
+    const already = (await db.select({ id: t.expenses.id }).from(t.expenses).where(and(eq(t.expenses.id, v.id), eq(t.expenses.tripId, trip.id))))[0]
+    const cls = already
+      ? { tagIds: undefined }
+      : await checkClassification(db, trip.id, input, { areaId: null, categoryId: null, tagIds: [] })
     // クライアント生成のIDで冪等化: 再送されても二重登録されない
     const inserted = await db
       .insert(t.expenses)
@@ -355,12 +467,15 @@ export function createApp(opts: { rng?: () => number } = {}) {
         amount: v.amount,
         confirmedJpy: v.confirmedJpy,
         shares: JSON.stringify(v.shares),
+        areaId: input.areaId ?? null,
+        categoryId: input.categoryId,
         version: 1,
         createdAt: now,
         updatedAt: now,
       })
       .onConflictDoNothing()
       .returning({ id: t.expenses.id })
+    if (inserted.length > 0 && cls.tagIds && cls.tagIds.length > 0) await replaceTags(db, v.id, cls.tagIds, now, false)
     const row = (await db.select().from(t.expenses).where(and(eq(t.expenses.id, v.id), eq(t.expenses.tripId, trip.id))))[0]
     if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
     // 演出（コット）は付加機能。失敗しても支出の保存結果はそのまま 201 で返し、再送や失敗表示を起こさない
@@ -370,7 +485,8 @@ export function createApp(opts: { rng?: () => number } = {}) {
     } catch (e) {
       console.error('kot draw failed:', e instanceof Error ? e.message : 'unknown')
     }
-    return c.json({ ...rowToExpense(row), ...(kot ? { kot } : {}) }, 201)
+    const tagIds = (await tagIdMap(db, trip.id)).get(row.id)
+    return c.json({ ...rowToExpense(row, tagIds), ...(kot ? { kot } : {}) }, 201)
   })
 
   app.put('/api/expenses/:id', async (c) => {
@@ -385,11 +501,18 @@ export function createApp(opts: { rng?: () => number } = {}) {
     if (cur.version !== input.expectedVersion) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
+    const tagMapNow = await tagIdMap(db, trip.id)
+    const cls = await checkClassification(db, trip.id, input, {
+      areaId: cur.areaId,
+      categoryId: cur.categoryId,
+      tagIds: tagMapNow.get(id) ?? [],
+    })
     const keyChanged =
       cur.amount !== v.amount || cur.currency !== v.currency || cur.payerId !== v.payerId || cur.method !== v.method
     if (keyChanged && cur.confirmedJpy !== null && v.confirmedJpy === cur.confirmedJpy) {
       throw new ApiError(422, 'RECONFIRM_REQUIRED', '金額・通貨・支払者・支払い方法を変更したため、確定日本円金額を再入力するか空欄にしてください')
     }
+    const now = new Date().toISOString()
     const r = await db
       .update(t.expenses)
       .set({
@@ -402,13 +525,17 @@ export function createApp(opts: { rng?: () => number } = {}) {
         amount: v.amount,
         confirmedJpy: v.confirmedJpy,
         shares: JSON.stringify(v.shares),
+        // 分類は省略なら変更しない。null は未分類にする
+        areaId: input.areaId === undefined ? cur.areaId : input.areaId,
+        categoryId: input.categoryId === undefined ? cur.categoryId : input.categoryId,
         version: cur.version + 1,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       })
       .where(and(eq(t.expenses.id, id), eq(t.expenses.version, cur.version)))
       .returning()
     if (r.length === 0) throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
-    return c.json(rowToExpense(r[0]))
+    if (cls.tagIds !== undefined) await replaceTags(db, id, cls.tagIds, now, true)
+    return c.json(rowToExpense(r[0], cls.tagIds ?? tagMapNow.get(id)))
   })
 
   /** 確定日本円金額だけを更新（未確定一覧からの連続入力用）。null で取り消し。 */
@@ -430,7 +557,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
       .where(and(eq(t.expenses.id, id), eq(t.expenses.version, cur.version)))
       .returning()
     if (r.length === 0) throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
-    return c.json(rowToExpense(r[0]))
+    return c.json(rowToExpense(r[0], (await tagIdMap(db, trip.id)).get(id)))
   })
 
   app.delete('/api/expenses/:id', async (c) => {
@@ -450,6 +577,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
       if (!exists) return c.json({ ok: true })
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
+    await db.delete(t.expenseTags).where(eq(t.expenseTags.expenseId, id))
     return c.json({ ok: true })
   })
 
@@ -532,6 +660,326 @@ export function createApp(opts: { rng?: () => number } = {}) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
     return c.json({ ok: true })
+  })
+
+  // ---- 分類（エリア・カテゴリ・タグ）----
+  // すべて旅行単位・ID管理。物理削除せずアーカイブする。作成はクライアント生成IDで冪等。
+
+  const maxSort = (rows: { sortOrder: number }[]) => rows.reduce((m, r) => Math.max(m, r.sortOrder), -1)
+  const duplicate = () => new ApiError(409, 'DUPLICATE_NAME', '同じ名前がすでにあります')
+
+  /** 並び替え: 指定したIDを渡した順に 0.. の sort_order にする（グループ内の全ID＝アーカイブ済み含む を渡す） */
+  async function applyOrder(db: DrizzleD1Database, table: typeof t.areas | typeof t.categories | typeof t.tags, ids: string[]) {
+    const stmts = ids.map((id, i) => db.update(table).set({ sortOrder: i }).where(eq(table.id, id)))
+    if (stmts.length > 0) await db.batch(stmts as [(typeof stmts)[0], ...(typeof stmts)[number][]])
+  }
+
+  function assertUnique(ids: string[]) {
+    if (new Set(ids).size !== ids.length) throw new ApiError(400, 'VALIDATION', 'IDが重複しています')
+  }
+
+  // エリア
+  app.post('/api/areas', async (c) => {
+    const input = await parse(c, areaInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select().from(t.areas).where(eq(t.areas.tripId, trip.id))
+    const same = rows.find((r) => r.id === input.id)
+    if (same) return c.json(rowToArea(same), 201) // 再送
+    const now = new Date().toISOString()
+    let values: typeof t.areas.$inferInsert
+    if (input.kind === 'common') {
+      const common = rows.find((r) => r.kind === 'common')
+      if (common) return c.json(rowToArea(common), 201) // 旅行に1つ。すでにあればそれを返す
+      values = {
+        id: input.id, tripId: trip.id, kind: 'common', parentId: null, name: COMMON_AREA_NAME, flag: COMMON_AREA_FLAG,
+        note: null, sortOrder: maxSort(rows.filter((r) => r.parentId === null)) + 1, archivedAt: null, createdAt: now,
+      }
+    } else if (input.kind === 'country') {
+      if (rows.some((r) => r.kind === 'country' && nameKey(r.name) === nameKey(input.name))) throw duplicate()
+      values = {
+        id: input.id, tripId: trip.id, kind: 'country', parentId: null, name: input.name, flag: input.flag,
+        note: input.note || null, sortOrder: maxSort(rows.filter((r) => r.parentId === null)) + 1, archivedAt: null, createdAt: now,
+      }
+    } else {
+      const parent = rows.find((r) => r.id === input.parentId && r.kind === 'country')
+      if (!parent) throw new ApiError(400, 'VALIDATION', '国が見つかりません')
+      if (parent.archivedAt) throw new ApiError(400, 'VALIDATION', 'この国はアーカイブされています')
+      const sibs = rows.filter((r) => r.parentId === parent.id)
+      if (sibs.some((r) => nameKey(r.name) === nameKey(input.name))) throw duplicate()
+      values = {
+        id: input.id, tripId: trip.id, kind: 'city', parentId: parent.id, name: input.name, flag: null,
+        note: input.note || null, sortOrder: maxSort(sibs) + 1, archivedAt: null, createdAt: now,
+      }
+    }
+    await db.insert(t.areas).values(values).onConflictDoNothing()
+    const row = (await db.select().from(t.areas).where(and(eq(t.areas.id, input.id), eq(t.areas.tripId, trip.id))))[0]
+    if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    return c.json(rowToArea(row), 201)
+  })
+
+  app.put('/api/areas/reorder', async (c) => {
+    const { ids } = await parse(c, reorderSchema)
+    assertUnique(ids)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select().from(t.areas).where(eq(t.areas.tripId, trip.id))
+    const picked = ids.map((id) => rows.find((r) => r.id === id))
+    if (picked.some((r) => !r)) throw new ApiError(400, 'VALIDATION', 'エリアが見つかりません')
+    // 並び替えは同じ階層（国と共通・移動、または同じ国の都市）のなかだけ
+    if (new Set(picked.map((r) => r!.parentId)).size > 1) throw new ApiError(400, 'VALIDATION', '同じ階層のエリアだけ並び替えできます')
+    await applyOrder(db, t.areas, ids)
+    return c.json({ ok: true })
+  })
+
+  app.put('/api/areas/:id', async (c) => {
+    const input = await parse(c, areaUpdateSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const rows = await db.select().from(t.areas).where(eq(t.areas.tripId, trip.id))
+    const cur = rows.find((r) => r.id === id)
+    if (!cur) throw new ApiError(404, 'NOT_FOUND', 'エリアが見つかりません')
+    if (input.name !== undefined && cur.kind !== 'common') {
+      const key = nameKey(input.name)
+      if (rows.some((r) => r.id !== id && r.kind === cur.kind && r.parentId === cur.parentId && nameKey(r.name) === key)) {
+        throw duplicate()
+      }
+    }
+    const r = await db
+      .update(t.areas)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.flag !== undefined ? { flag: input.flag || null } : {}),
+        ...(input.note !== undefined ? { note: input.note || null } : {}),
+      })
+      .where(and(eq(t.areas.id, id), eq(t.areas.tripId, trip.id)))
+      .returning()
+    return c.json(rowToArea(r[0]))
+  })
+
+  /**
+   * アーカイブ／解除。国をアーカイブするとその都市もアーカイブされる。
+   * アーカイブ済みの国の都市を解除すると、国も一緒に解除される（都市だけ有効で国が無効という状態を作らない）。
+   */
+  app.put('/api/areas/:id/archive', async (c) => {
+    const { archived } = await parse(c, archiveSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const rows = await db.select().from(t.areas).where(eq(t.areas.tripId, trip.id))
+    const cur = rows.find((r) => r.id === id)
+    if (!cur) throw new ApiError(404, 'NOT_FOUND', 'エリアが見つかりません')
+    const now = new Date().toISOString()
+    const stmts = [db.update(t.areas).set({ archivedAt: archived ? (cur.archivedAt ?? now) : null }).where(eq(t.areas.id, id))]
+    if (archived && cur.kind === 'country') {
+      stmts.push(db.update(t.areas).set({ archivedAt: now }).where(and(eq(t.areas.parentId, id), sql`${t.areas.archivedAt} IS NULL`)))
+    }
+    if (!archived && cur.kind === 'city' && cur.parentId) {
+      stmts.push(db.update(t.areas).set({ archivedAt: null }).where(eq(t.areas.id, cur.parentId)))
+    }
+    await db.batch(stmts as [(typeof stmts)[0], ...(typeof stmts)[number][]])
+    const row = (await db.select().from(t.areas).where(eq(t.areas.id, id)))[0]
+    return c.json(rowToArea(row))
+  })
+
+  // カテゴリ
+  app.post('/api/categories', async (c) => {
+    const input = await parse(c, categoryInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select().from(t.categories).where(eq(t.categories.tripId, trip.id))
+    const same = rows.find((r) => r.id === input.id)
+    if (same) return c.json(rowToCategory(same), 201) // 再送
+    if (rows.some((r) => nameKey(r.name) === nameKey(input.name))) throw duplicate()
+    await db
+      .insert(t.categories)
+      .values({
+        id: input.id,
+        tripId: trip.id,
+        name: input.name,
+        emoji: input.emoji || null,
+        color: (input.color ?? pickCategoryColor(rows.map((r) => r.color))).toLowerCase(),
+        sortOrder: maxSort(rows) + 1,
+        createdAt: new Date().toISOString(),
+      })
+      .onConflictDoNothing()
+    const row = (await db.select().from(t.categories).where(and(eq(t.categories.id, input.id), eq(t.categories.tripId, trip.id))))[0]
+    if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    return c.json(rowToCategory(row), 201)
+  })
+
+  app.put('/api/categories/reorder', async (c) => {
+    const { ids } = await parse(c, reorderSchema)
+    assertUnique(ids)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select({ id: t.categories.id }).from(t.categories).where(and(eq(t.categories.tripId, trip.id), inArray(t.categories.id, ids)))
+    if (rows.length !== ids.length) throw new ApiError(400, 'VALIDATION', 'カテゴリが見つかりません')
+    await applyOrder(db, t.categories, ids)
+    return c.json({ ok: true })
+  })
+
+  app.put('/api/categories/:id', async (c) => {
+    const input = await parse(c, categoryUpdateSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const rows = await db.select().from(t.categories).where(eq(t.categories.tripId, trip.id))
+    if (!rows.some((r) => r.id === id)) throw new ApiError(404, 'NOT_FOUND', 'カテゴリが見つかりません')
+    if (input.name !== undefined) {
+      const key = nameKey(input.name)
+      if (rows.some((r) => r.id !== id && nameKey(r.name) === key)) throw duplicate()
+    }
+    const r = await db
+      .update(t.categories)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.emoji !== undefined ? { emoji: input.emoji || null } : {}),
+        ...(input.color !== undefined ? { color: input.color.toLowerCase() } : {}),
+      })
+      .where(and(eq(t.categories.id, id), eq(t.categories.tripId, trip.id)))
+      .returning()
+    return c.json(rowToCategory(r[0]))
+  })
+
+  app.put('/api/categories/:id/archive', async (c) => {
+    const { archived } = await parse(c, archiveSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const cur = (await db.select().from(t.categories).where(and(eq(t.categories.id, id), eq(t.categories.tripId, trip.id))))[0]
+    if (!cur) throw new ApiError(404, 'NOT_FOUND', 'カテゴリが見つかりません')
+    const r = await db
+      .update(t.categories)
+      .set({ archivedAt: archived ? (cur.archivedAt ?? new Date().toISOString()) : null })
+      .where(eq(t.categories.id, id))
+      .returning()
+    return c.json(rowToCategory(r[0]))
+  })
+
+  // タグ
+  app.post('/api/tags', async (c) => {
+    const input = await parse(c, tagInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select().from(t.tags).where(eq(t.tags.tripId, trip.id))
+    const same = rows.find((r) => r.id === input.id)
+    if (same) return c.json(rowToTag(same), 201) // 再送
+    if (rows.some((r) => nameKey(r.name) === nameKey(input.name))) throw duplicate()
+    await db
+      .insert(t.tags)
+      .values({
+        id: input.id,
+        tripId: trip.id,
+        name: input.name,
+        emoji: input.emoji || null,
+        sortOrder: maxSort(rows) + 1,
+        createdAt: new Date().toISOString(),
+      })
+      .onConflictDoNothing()
+    const row = (await db.select().from(t.tags).where(and(eq(t.tags.id, input.id), eq(t.tags.tripId, trip.id))))[0]
+    if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    return c.json(rowToTag(row), 201)
+  })
+
+  app.put('/api/tags/reorder', async (c) => {
+    const { ids } = await parse(c, reorderSchema)
+    assertUnique(ids)
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select({ id: t.tags.id }).from(t.tags).where(and(eq(t.tags.tripId, trip.id), inArray(t.tags.id, ids)))
+    if (rows.length !== ids.length) throw new ApiError(400, 'VALIDATION', 'タグが見つかりません')
+    await applyOrder(db, t.tags, ids)
+    return c.json({ ok: true })
+  })
+
+  app.put('/api/tags/:id', async (c) => {
+    const input = await parse(c, tagUpdateSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const rows = await db.select().from(t.tags).where(eq(t.tags.tripId, trip.id))
+    if (!rows.some((r) => r.id === id)) throw new ApiError(404, 'NOT_FOUND', 'タグが見つかりません')
+    if (input.name !== undefined) {
+      const key = nameKey(input.name)
+      if (rows.some((r) => r.id !== id && nameKey(r.name) === key)) throw duplicate()
+    }
+    const r = await db
+      .update(t.tags)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.emoji !== undefined ? { emoji: input.emoji || null } : {}),
+      })
+      .where(and(eq(t.tags.id, id), eq(t.tags.tripId, trip.id)))
+      .returning()
+    return c.json(rowToTag(r[0]))
+  })
+
+  app.put('/api/tags/:id/archive', async (c) => {
+    const { archived } = await parse(c, archiveSchema)
+    const { db, trip } = await loadTrip(c)
+    const id = c.req.param('id')
+    const cur = (await db.select().from(t.tags).where(and(eq(t.tags.id, id), eq(t.tags.tripId, trip.id))))[0]
+    if (!cur) throw new ApiError(404, 'NOT_FOUND', 'タグが見つかりません')
+    const r = await db
+      .update(t.tags)
+      .set({ archivedAt: archived ? (cur.archivedAt ?? new Date().toISOString()) : null })
+      .where(eq(t.tags.id, id))
+      .returning()
+    return c.json(rowToTag(r[0]))
+  })
+
+  /**
+   * 一括分類（原子的: D1 batch）。対象外の項目は変えない。
+   * 変えるのは area_id / category_id / expense_tags と version / updated_at だけ（精算に関わる列は触らない）。
+   */
+  app.post('/api/expenses/classify', async (c) => {
+    const input = await parse(c, classifyInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const ids = [...new Set(input.ids)]
+    const add = [...new Set(input.addTagIds ?? [])]
+    const remove = [...new Set(input.removeTagIds ?? [])]
+    if (add.some((x) => remove.includes(x))) throw new ApiError(400, 'VALIDATION', '追加と解除に同じタグは指定できません')
+
+    const found = new Set<string>()
+    for (const part of chunk(ids)) {
+      const rows = await db.select({ id: t.expenses.id }).from(t.expenses).where(and(eq(t.expenses.tripId, trip.id), inArray(t.expenses.id, part)))
+      for (const r of rows) found.add(r.id)
+    }
+    if (found.size !== ids.length) throw new ApiError(404, 'NOT_FOUND', '支出が見つかりません（削除された可能性があります）')
+
+    // 設定するエリア/カテゴリ・追加するタグはアーカイブ済みを拒否。解除するタグは旅行内にあればよい
+    await checkClassification(db, trip.id, { areaId: input.areaId, categoryId: input.categoryId, tagIds: add }, { areaId: null, categoryId: null, tagIds: [] })
+    if (remove.length > 0) {
+      const rows = await db.select({ id: t.tags.id }).from(t.tags).where(and(eq(t.tags.tripId, trip.id), inArray(t.tags.id, remove)))
+      if (rows.length !== remove.length) throw new ApiError(400, 'VALIDATION', 'タグが見つかりません')
+    }
+
+    const now = new Date().toISOString()
+    const D = c.env.DB
+    const stmts: D1PreparedStatement[] = []
+    for (const part of chunk(ids)) {
+      const ph = part.map(() => '?').join(',')
+      const sets = ['version = version + 1', 'updated_at = ?']
+      const binds: (string | null)[] = [now]
+      if (input.areaId !== undefined) {
+        sets.push('area_id = ?')
+        binds.push(input.areaId)
+      }
+      if (input.categoryId !== undefined) {
+        sets.push('category_id = ?')
+        binds.push(input.categoryId)
+      }
+      stmts.push(D.prepare(`UPDATE expenses SET ${sets.join(', ')} WHERE trip_id = ? AND id IN (${ph})`).bind(...binds, trip.id, ...part))
+      for (const tagId of add) {
+        stmts.push(D.prepare(`INSERT OR IGNORE INTO expense_tags (expense_id, tag_id) SELECT id, ? FROM expenses WHERE trip_id = ? AND id IN (${ph})`).bind(tagId, trip.id, ...part))
+      }
+      for (const tagId of remove) {
+        stmts.push(D.prepare(`DELETE FROM expense_tags WHERE tag_id = ? AND expense_id IN (${ph})`).bind(tagId, ...part))
+      }
+    }
+    if (add.length > 0) {
+      stmts.push(D.prepare(`UPDATE tags SET last_used_at = ? WHERE trip_id = ? AND id IN (${add.map(() => '?').join(',')})`).bind(now, trip.id, ...add))
+    }
+    await D.batch(stmts)
+
+    const tagMap = await tagIdMap(db, trip.id)
+    const out: Expense[] = []
+    for (const part of chunk(ids)) {
+      const rows = await db.select().from(t.expenses).where(and(eq(t.expenses.tripId, trip.id), inArray(t.expenses.id, part)))
+      for (const r of rows) out.push(rowToExpense(r, tagMap.get(r.id)))
+    }
+    return c.json({ expenses: out })
   })
 
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404))

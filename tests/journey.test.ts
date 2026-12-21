@@ -33,6 +33,9 @@ function exp(p: Partial<Expense>): Expense {
     amount: 1000,
     confirmedJpy: null,
     shares: even,
+    areaId: null,
+    categoryId: null,
+    tagIds: [],
     version: 1,
     createdAt: `2026-06-01T00:00:${String(n).padStart(2, '0')}Z`,
     updatedAt: '2026-06-01T00:00:00Z',
@@ -48,6 +51,9 @@ function state(expenses: Expense[], exchanges: Exchange[] = [], rateMicro: numbe
     expenses,
     exchanges,
     rates: rateMicro === null ? [] : [{ currency: 'EUR', rateMicro }],
+    areas: [],
+    categories: [],
+    tags: [],
   }
 }
 

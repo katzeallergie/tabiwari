@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Clock, Home, Settings } from 'lucide-react'
+import { ArrowLeftRight, ChartPie, Clock, Home, Settings } from 'lucide-react'
 import { Link, useLocation } from 'wouter'
 import { cn } from '@/lib/utils'
 
@@ -6,13 +6,14 @@ export function BottomNav({ pendingCount }: { pendingCount: number }) {
   const [loc] = useLocation()
   const items = [
     { href: '/', label: 'ホーム', icon: Home },
+    { href: '/report', label: 'レポート', icon: ChartPie },
     { href: '/exchanges', label: '両替', icon: ArrowLeftRight },
     { href: '/pending', label: '未確定', icon: Clock, badge: pendingCount },
     { href: '/settings', label: '設定', icon: Settings },
   ]
   return (
     <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface" aria-label="メインメニュー">
-      <ul className="mx-auto grid max-w-md grid-cols-4">
+      <ul className="mx-auto grid max-w-md grid-cols-5">
         {items.map(({ href, label, icon: Icon, badge }) => {
           const active = href === '/' ? loc === '/' : loc.startsWith(href)
           return (

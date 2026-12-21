@@ -1,3 +1,5 @@
+import type { Area, Category, Expense, Tag } from '@shared/types'
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -43,4 +45,41 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
+}
+
+// ---- 分類（エリア・カテゴリ・タグ）----
+// 作成はクライアント生成のUUIDで冪等（通信失敗時は同じIDで再送してよい）。
+
+export type AreaCreate =
+  | { kind: 'country'; name: string; flag: string; note?: string | null }
+  | { kind: 'city'; parentId: string; name: string; note?: string | null }
+  | { kind: 'common' }
+
+export interface ClassifyRequest {
+  ids: string[]
+  /** 省略=変更なし / null=解除 */
+  areaId?: string | null
+  categoryId?: string
+  addTagIds?: string[]
+  removeTagIds?: string[]
+}
+
+export const classificationApi = {
+  createArea: (id: string, input: AreaCreate) => api.post<Area>('/api/areas', { id, ...input }),
+  updateArea: (id: string, patch: { name?: string; flag?: string | null; note?: string | null }) => api.put<Area>(`/api/areas/${id}`, patch),
+  setAreaArchived: (id: string, archived: boolean) => api.put<Area>(`/api/areas/${id}/archive`, { archived }),
+  reorderAreas: (ids: string[]) => api.put<{ ok: true }>('/api/areas/reorder', { ids }),
+
+  createCategory: (id: string, input: { name: string; emoji?: string | null; color?: string | null }) =>
+    api.post<Category>('/api/categories', { id, ...input }),
+  updateCategory: (id: string, patch: { name?: string; emoji?: string | null; color?: string }) => api.put<Category>(`/api/categories/${id}`, patch),
+  setCategoryArchived: (id: string, archived: boolean) => api.put<Category>(`/api/categories/${id}/archive`, { archived }),
+  reorderCategories: (ids: string[]) => api.put<{ ok: true }>('/api/categories/reorder', { ids }),
+
+  createTag: (id: string, input: { name: string; emoji?: string | null }) => api.post<Tag>('/api/tags', { id, ...input }),
+  updateTag: (id: string, patch: { name?: string; emoji?: string | null }) => api.put<Tag>(`/api/tags/${id}`, patch),
+  setTagArchived: (id: string, archived: boolean) => api.put<Tag>(`/api/tags/${id}/archive`, { archived }),
+  reorderTags: (ids: string[]) => api.put<{ ok: true }>('/api/tags/reorder', { ids }),
+
+  classify: (req: ClassifyRequest) => api.post<{ expenses: Expense[] }>('/api/expenses/classify', req),
 }

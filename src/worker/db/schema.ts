@@ -34,6 +34,8 @@ export const expenses = sqliteTable(
     amount: integer('amount').notNull(),
     confirmedJpy: integer('confirmed_jpy'),
     shares: text('shares').notNull(),
+    areaId: text('area_id'),
+    categoryId: text('category_id'),
     version: integer('version').notNull().default(1),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -76,4 +78,48 @@ export const rateSettings = sqliteTable(
     rateMicro: integer('rate_micro').notNull(),
   },
   (t) => [primaryKey({ columns: [t.tripId, t.currency] })],
+)
+
+export const areas = sqliteTable('areas', {
+  id: text('id').primaryKey(),
+  tripId: text('trip_id').notNull(),
+  kind: text('kind', { enum: ['country', 'city', 'common'] }).notNull(),
+  parentId: text('parent_id'),
+  name: text('name').notNull(),
+  flag: text('flag'),
+  note: text('note'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  archivedAt: text('archived_at'),
+  createdAt: text('created_at').notNull(),
+})
+
+export const categories = sqliteTable('categories', {
+  id: text('id').primaryKey(),
+  tripId: text('trip_id').notNull(),
+  name: text('name').notNull(),
+  emoji: text('emoji'),
+  color: text('color').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  archivedAt: text('archived_at'),
+  createdAt: text('created_at').notNull(),
+})
+
+export const tags = sqliteTable('tags', {
+  id: text('id').primaryKey(),
+  tripId: text('trip_id').notNull(),
+  name: text('name').notNull(),
+  emoji: text('emoji'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  archivedAt: text('archived_at'),
+  lastUsedAt: text('last_used_at'),
+  createdAt: text('created_at').notNull(),
+})
+
+export const expenseTags = sqliteTable(
+  'expense_tags',
+  {
+    expenseId: text('expense_id').notNull(),
+    tagId: text('tag_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.expenseId, t.tagId] })],
 )

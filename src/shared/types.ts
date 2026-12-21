@@ -37,6 +37,12 @@ export interface Expense {
   confirmedJpy: number | null
   /** メンバーID → 負担割合(%)。合計100 */
   shares: Record<string, number>
+  /** エリア（都市または共通・移動）。null は未分類 */
+  areaId: string | null
+  /** カテゴリ。null は未分類（既存の支出） */
+  categoryId: string | null
+  /** 自由タグ（重複なし） */
+  tagIds: string[]
   version: number
   createdAt: string
   updatedAt: string
@@ -66,6 +72,43 @@ export interface RateSetting {
   rateMicro: number
 }
 
+export type AreaKind = 'country' | 'city' | 'common'
+
+/** エリア。国(country)→都市(city)の階層と、都市に属さない共通・移動(common)。物理削除せずアーカイブする */
+export interface Area {
+  id: string
+  kind: AreaKind
+  /** city のときだけ国のID */
+  parentId: string | null
+  name: string
+  /** 国旗などの絵文字（country / common） */
+  flag: string | null
+  /** 補足文（選択UI・管理UIに小さく表示） */
+  note: string | null
+  sortOrder: number
+  archivedAt: string | null
+}
+
+export interface Category {
+  id: string
+  name: string
+  emoji: string | null
+  /** #rrggbb。未指定で作ると自動割り当て */
+  color: string
+  sortOrder: number
+  archivedAt: string | null
+}
+
+export interface Tag {
+  id: string
+  name: string
+  emoji: string | null
+  sortOrder: number
+  archivedAt: string | null
+  /** 最後に支出へ付けた日時（最近使った順の表示用） */
+  lastUsedAt: string | null
+}
+
 export interface AppState {
   trip: Trip
   members: Member[]
@@ -73,4 +116,7 @@ export interface AppState {
   expenses: Expense[]
   exchanges: Exchange[]
   rates: RateSetting[]
+  areas: Area[]
+  categories: Category[]
+  tags: Tag[]
 }

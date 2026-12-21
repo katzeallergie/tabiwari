@@ -1,0 +1,37 @@
+/* 一括編集・連続分類。index.css のトークンだけを使う。reduce 設定は index.css のグローバル規則で実質無効になる */
+
+/* 連続分類: 切符を1枚めくる。連打を妨げないよう 200ms 以内・操作は常に受け付ける */
+.flow-in-fwd {
+  animation: flow-in-fwd 200ms var(--ease-ios) both;
+}
+.flow-in-back {
+  animation: flow-in-back 200ms var(--ease-ios) both;
+}
+@keyframes flow-in-fwd {
+  from {
+    opacity: 0;
+    transform: translateX(28px) rotate(1.2deg);
+  }
+}
+@keyframes flow-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-28px) rotate(-1.2deg);
+  }
+}
+
+/* 下部アクションバーの出入り */
+.bar-in {
+  animation: bar-in 200ms var(--ease-ios);
+}
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+/* 進捗バー */
+.flow-progress > span {
+  transition: width 200ms var(--ease-ios);
+}

@@ -7,18 +7,21 @@ import { decimals, minorToInput, parseMinor, SYMBOL, type Currency } from '@shar
 import { expenseInputSchema } from '@shared/schemas'
 import type { Expense, PayMethod } from '@shared/types'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { AreaChips, CategoryChips, TagPicker } from '@/components/ClassifyPickers'
 import { preloadSprite } from '@/components/KotSprite'
 import { WalletPicker } from '@/components/WalletPicker'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
+import { browserStore, readLastArea, recordLastArea } from '@/lib/classifyPrefs'
 import { markOwnAction } from '@/lib/completion'
 import { setFlash } from '@/lib/flash'
 import { parseKot } from '@/lib/kotTicket'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
 import { deletedExpenseMessage, showRecordedTicket, showToast } from '@/lib/toast'
+import { peekReturnTo, takeReturnTo } from '@/lib/reportView'
 import { localDateString } from '@/lib/utils'
 
 interface Form {
@@ -32,6 +35,9 @@ interface Form {
   preset: SharePreset
   date: string
   confirmed: string
+  areaId: string | null
+  categoryId: string | null
+  tagIds: string[]
 }
 
 export function ExpenseFormPage({ id }: { id?: string }) {
@@ -52,8 +58,10 @@ export function ExpenseFormPage({ id }: { id?: string }) {
 }
 
 function BackLink() {
+  // レポートから開いた編集なら、レポート（絞り込み維持）へ戻る
+  const href = peekReturnTo() ?? '/'
   return (
-    <Link href="/" className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-subtle" aria-label="戻る">
+    <Link href={href} className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-subtle" aria-label="戻る">
       <ChevronLeft className="h-6 w-6" />
     </Link>
   )
@@ -82,6 +90,9 @@ function initialFor(
       preset: detectPreset(existing.shares, members) ?? '50:50',
       date: existing.date,
       confirmed: existing.confirmedJpy === null ? '' : String(existing.confirmedJpy),
+      areaId: existing.areaId,
+      categoryId: existing.categoryId,
+      tagIds: existing.tagIds,
     }
   }
   return {
@@ -95,6 +106,10 @@ function initialFor(
     preset: '50:50',
     date: localDateString(),
     confirmed: '',
+    // エリアは前回の新規登録で選んだ都市を引き継ぐ。カテゴリは毎回未選択
+    areaId: readLastArea(browserStore(), state.trip.id, viewerId, state.areas),
+    categoryId: null,
+    tagIds: [],
   }
 }
 
@@ -114,6 +129,8 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
   const [error, setError] = useState<{ message: string; conflict?: boolean } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const amountRef = useRef<HTMLInputElement>(null)
+  const categoryRef = useRef<HTMLDivElement>(null)
+  const [categoryMissing, setCategoryMissing] = useState(false)
 
   const amountMinor = parseMinor(form.amount, form.currency)
   const isWallet = form.method === 'wallet'
@@ -161,6 +178,12 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       amountRef.current?.focus()
       return
     }
+    if (!existing && !form.categoryId) {
+      setCategoryMissing(true)
+      setError({ message: 'カテゴリを選んでください（ない場合は「＋追加」から作れます）' })
+      categoryRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return
+    }
     if (canConfirm && form.confirmed.trim() !== '' && (confirmedJpy === null || confirmedJpy < 0)) {
       setError({ message: '確定した円を数字で入力してください' })
       return
@@ -184,6 +207,9 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       amount: amountMinor,
       confirmedJpy: canConfirm ? confirmedJpy : null,
       shares: presetShares(form.preset, members),
+      areaId: form.areaId,
+      categoryId: form.categoryId,
+      tagIds: form.tagIds,
       ...(existing ? { expectedVersion: baseVersion } : { localHour: new Date().getHours() }),
     }
     const parsed = expenseInputSchema.safeParse(payload)
@@ -196,6 +222,8 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       let created: unknown = null
       if (existing) await api.put(`/api/expenses/${existing.id}`, parsed.data)
       else created = await api.post<unknown>('/api/expenses', parsed.data)
+      // エリアの記憶は新規登録の成功時だけ更新する（共通・移動では都市の記憶を上書きしない）
+      if (!existing) recordLastArea(browserStore(), state.trip.id, viewerId, form.areaId, state.areas)
       prefs.setCurrency(form.currency)
       prefs.setMethod(form.method)
       if (isWallet) prefs.setWallet(form.walletId)
@@ -208,7 +236,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
       const effect = draw?.fresh ? kotById(draw.effectId) : undefined
       if (effect) void preloadSprite(effect.sprite, 2500)
       await refresh()
-      navigate('/')
+      navigate((existing && takeReturnTo()) || '/')
       if (!existing) {
         try {
           showRecordedTicket({
@@ -237,7 +265,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
     try {
       await api.del(`/api/expenses/${existing.id}?v=${baseVersion}`)
       await refresh()
-      navigate('/')
+      navigate(takeReturnTo() || '/')
       showToast(deletedExpenseMessage(existing.title))
     } catch (e) {
       setConfirmDelete(false)
@@ -310,6 +338,32 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
                 set({ currency, amount })
               }}
             />
+          </div>
+        </div>
+
+        <div ref={categoryRef} className="scroll-mt-16 space-y-4">
+          <div>
+            <Label>
+              カテゴリ
+              {!existing && <span className="ml-1.5 text-pay">必須</span>}
+            </Label>
+            <div className={categoryMissing && !form.categoryId ? 'rounded-[14px] ring-2 ring-pay/60 ring-offset-4 ring-offset-paper' : ''}>
+              <CategoryChips
+                value={form.categoryId}
+                onChange={(categoryId) => {
+                  setCategoryMissing(false)
+                  set({ categoryId })
+                }}
+              />
+            </div>
+          </div>
+          <div>
+            <Label>エリア</Label>
+            <AreaChips value={form.areaId} onChange={(areaId) => set({ areaId })} />
+          </div>
+          <div>
+            <Label>タグ（任意）</Label>
+            <TagPicker value={form.tagIds} onChange={(tagIds) => set({ tagIds })} />
           </div>
         </div>
 

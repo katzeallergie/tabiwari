@@ -33,6 +33,9 @@ function exp(p: Partial<Expense>): Expense {
     amount: 1000,
     confirmedJpy: null,
     shares: even,
+    areaId: null,
+    categoryId: null,
+    tagIds: [],
     version: 1,
     createdAt: '',
     updatedAt: '',
@@ -57,7 +60,7 @@ function exch(p: Partial<Exchange>): Exchange {
   }
 }
 function state(expenses: Expense[], exchanges: Exchange[] = [], rates: AppState['rates'] = []): AppState {
-  return { trip: { id: 't', name: 'x' }, members, wallets: [], expenses, exchanges, rates }
+  return { trip: { id: 't', name: 'x' }, members, wallets: [], expenses, exchanges, rates, areas: [], categories: [], tags: [] }
 }
 
 describe('精算', () => {
