@@ -258,7 +258,18 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
     return c.json({ ok: true })
   })
 
-  app.post('/api/logout', (c) => {
+  app.post('/api/logout', async (c) => {
+    // ログアウトした端末に通知が届き続けないよう、有効なセッションのときだけ、その端末の購読を削除する
+    // （未認証の呼び出しで他人の購読を消せないようにする）
+    const devId = deviceHeader(c)
+    const valid = c.env.SESSION_SECRET && (await verifySession(c.env.SESSION_SECRET, getCookie(c, cookieName(c))))
+    if (valid && devId) {
+      try {
+        await drizzle(c.env.DB).delete(t.pushSubscriptions).where(eq(t.pushSubscriptions.deviceId, devId))
+      } catch (e) {
+        console.error('logout cleanup failed:', e instanceof Error ? e.name : 'unknown')
+      }
+    }
     deleteCookie(c, cookieName(c), { path: '/', secure: new URL(c.req.url).protocol === 'https:' })
     return c.json({ ok: true })
   })

@@ -716,3 +716,35 @@ describe('マイグレーション 0004 → 0005', () => {
     }
   })
 })
+
+describe('ログアウトと通知の購読', () => {
+  it('有効なセッションでログアウトすると、その端末の購読だけが消える', async () => {
+    const cookie = await login()
+    await setupTwo(cookie)
+    const subs = async () => ((await env.DB.prepare('SELECT device_id AS d FROM push_subscriptions').all()).results as { d: string }[]).map((r) => r.d).sort()
+    expect(await subs()).toEqual([DEV_A, DEV_B].sort())
+    const res = await app.request(`${BASE}/api/logout`, { method: 'POST', headers: { ...H, cookie, 'x-device-id': DEV_A } }, env)
+    expect(res.status).toBe(200)
+    expect(await subs()).toEqual([DEV_B])
+  })
+
+  it('未認証のログアウト呼び出しでは、他人の購読を消せない', async () => {
+    const cookie = await login()
+    await setupTwo(cookie)
+    const res = await app.request(`${BASE}/api/logout`, { method: 'POST', headers: { ...H, 'x-device-id': DEV_A } }, env)
+    expect(res.status).toBe(200)
+    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').first<{ n: number }>())?.n
+    expect(n).toBe(2)
+  })
+
+  it('ログアウト後は購読が無いので、その端末には通知が送られない', async () => {
+    const cookie = await login()
+    await setupTwo(cookie)
+    await app.request(`${BASE}/api/logout`, { method: 'POST', headers: { ...H, cookie, 'x-device-id': DEV_B } }, env)
+    pushed = []
+    const res = await call(cookie, 'POST', '/api/expenses', expenseBody(), DEV_A)
+    expect(res.status).toBe(201)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(pushed).toHaveLength(0)
+  })
+})

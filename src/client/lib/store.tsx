@@ -5,6 +5,7 @@ import type { Area, AppState, Category, Expense, Tag } from '@shared/types'
 import { api, ApiError, classificationApi, UNAUTHORIZED_EVENT, type AreaCreate, type ClassifyRequest } from './api'
 import { consumeOwnAction, emitCompletion } from './completion'
 import { prefs } from './prefs'
+import { unsubscribeThisDevice } from './pushClient'
 
 type Auth = 'checking' | 'out' | 'in'
 
@@ -129,6 +130,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      // セッションが有効なうちに、この端末の通知の購読を解除する（ログアウト後に通知が届き続けないように）
+      await unsubscribeThisDevice().catch(() => undefined)
       await api.post('/api/logout')
     } finally {
       prevRemaining.current = null
