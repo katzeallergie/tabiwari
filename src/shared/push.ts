@@ -82,7 +82,7 @@ export interface PushDevice {
   subscribed: boolean
 }
 
-export type NotificationKind = 'expense_added' | 'expense_updated' | 'expense_deleted' | 'settlement_complete'
+export type NotificationKind = 'expense_added' | 'expense_updated' | 'expense_deleted' | 'settlement_complete' | 'milestone'
 
 export interface NotificationItem {
   id: string
@@ -102,6 +102,8 @@ export interface NotificationItem {
   kotEffectId: string | null
   createdAt: string
   readAt: string | null
+  /** kind が milestone のときのマイルストーンのキー（例 `count:10`）。それ以外は無い/null */
+  milestoneKey?: string | null
   /** タップ先: `/#/expense/:id`（削除・精算完了は `/#/`） */
   url: string
 }

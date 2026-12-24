@@ -47,13 +47,19 @@ export interface Expense {
   categoryId: string | null
   /** 自由タグ（重複なし） */
   tagIds: string[]
+  /** 登録した端末の所有者メンバー。不明（未登録端末・既存の支出）は null */
+  createdBy?: string | null
   version: number
   createdAt: string
   updatedAt: string
 }
 
 /** POST /api/expenses のレスポンス。kot は新規登録のときだけ付く（抽選に失敗した場合は無い） */
-export type CreatedExpense = Expense & { kot?: KotDraw & { message?: { id: string; text: string } } }
+export type CreatedExpense = Expense & {
+  kot?: KotDraw & { message?: { id: string; text: string } }
+  /** このリクエストで新しく達成したマイルストーン（無ければ省略） */
+  milestones?: { key: string; text: string }[]
+}
 
 export interface Exchange {
   id: string

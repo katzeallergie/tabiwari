@@ -1,3 +1,4 @@
+import { PawPrint } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useLocation } from 'wouter'
 import { kotById } from '@shared/kot'
@@ -94,6 +95,16 @@ function RecordedTicket({ toast }: { toast: TicketToast }) {
         <p className="mt-1">
           <span className="kot-chip kot-chip-calm">初めての出会い</span>
         </p>
+      )}
+      {toast.milestones.length > 0 && (
+        <ul className="kot-milestones mt-1.5 space-y-0.5 border-t border-dashed border-line pt-1.5">
+          {toast.milestones.map((text) => (
+            <li key={text} className="flex items-start gap-1 text-[13px] font-semibold leading-snug text-ink">
+              <PawPrint className="mt-[3px] h-3 w-3 shrink-0 text-rail" aria-hidden />
+              <span className="line-clamp-2 min-w-0 break-words">{text}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </KotTicket>
   )

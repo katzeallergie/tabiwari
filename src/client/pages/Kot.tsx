@@ -1,7 +1,7 @@
 import { ChevronLeft } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'wouter'
-import { KOT_EFFECTS, KOT_TIERS, KOT_TIER_EN, KOT_TIER_LABEL, SPRITE_FRAMES, kotById, type KotEffect } from '@shared/kot'
+import { KOT_EFFECTS, KOT_TIERS, KOT_TIER_EN, KOT_TIER_LABEL, SPRITE_FRAMES, kotById, type KotEffect, type KotFound } from '@shared/kot'
 import { ErrorBox, PageHeader, Spinner } from '@/components/common'
 import { KotSprite, preloadSprite } from '@/components/KotSprite'
 import { KotStage } from '@/components/KotStage'
@@ -9,11 +9,15 @@ import { KotTicket } from '@/components/KotTicket'
 import { Button } from '@/components/ui/button'
 import { createBag, type Bag } from '@/lib/kotBag'
 import { useKotCollection } from '@/lib/kotCollection'
+import { firstAreaLabel, formatFirstSeen, newEffectIds, unlockPercent } from '@/lib/kotInfo'
 import { discoveredCount, KOT_TOTAL } from '@/lib/kotTicket'
+import { useStore } from '@/lib/store'
 import { prefersReducedMotion } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 const GUIDE_LINE = 'どのコットに会えたかな？'
+/** 図鑑を開いてこの時間見ていたら、NEW を確認済みにする */
+const SEEN_DWELL_MS = 3000
 
 interface Shown {
   id: string
@@ -24,7 +28,9 @@ interface Shown {
 
 /** 図鑑のページ。発見状態は二人で共有で、ここでは何も書き込まない。 */
 export function KotPage() {
-  const { data, error, loading, reload } = useKotCollection()
+  const { data, error, loading, reload, markSeen } = useKotCollection()
+  const { state } = useStore()
+  const timeZone = state?.trip.timezone ?? null
   const [shown, setShown] = useState<Shown | null>(null)
   const [play, setPlay] = useState(false)
   const bag = useRef<Bag | null>(null)
@@ -32,6 +38,42 @@ export function KotPage() {
   const reduced = prefersReducedMotion()
 
   const counts = useMemo(() => new Map((data?.found ?? []).map((f) => [f.effectId, f.count])), [data])
+  const foundBy = useMemo(() => new Map((data?.found ?? []).map((f) => [f.effectId, f])), [data])
+
+  // NEW は、開いている間は残す（確認済みにしても、この画面を閉じるまで印は消さない）。タップしたセルは先に消す
+  const [newIds, setNewIds] = useState<ReadonlySet<string>>(new Set())
+  const posted = useRef(new Set<string>())
+  useEffect(() => {
+    const ids = newEffectIds(data?.found ?? [])
+    // 取得結果（外部）から NEW の対象を取り込む
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (ids.length > 0) setNewIds((cur) => (ids.every((i) => cur.has(i)) ? cur : new Set([...cur, ...ids])))
+  }, [data])
+  useEffect(() => {
+    if (newIds.size === 0) return
+    const t = setTimeout(() => {
+      const ids = [...newIds].filter((i) => !posted.current.has(i))
+      if (ids.length === 0) return
+      ids.forEach((i) => posted.current.add(i))
+      void markSeen(ids)
+    }, SEEN_DWELL_MS)
+    return () => clearTimeout(t)
+  }, [newIds, markSeen])
+  const pick = useCallback(
+    (id: string) => {
+      setNewIds((cur) => {
+        if (!cur.has(id)) return cur
+        const n = new Set(cur)
+        n.delete(id)
+        return n
+      })
+      if (!posted.current.has(id)) {
+        posted.current.add(id)
+        void markSeen([id])
+      }
+    },
+    [markSeen],
+  )
   const found = discoveredCount(data?.found ?? [])
 
   const show = useCallback(async (id: string) => {
@@ -48,6 +90,14 @@ export function KotPage() {
     }
     setShown({ id, run, ok })
   }, [])
+
+  const onPick = useCallback(
+    (id: string) => {
+      pick(id)
+      void show(id)
+    },
+    [pick, show],
+  )
 
   const next = useCallback(() => {
     bag.current ??= createBag(KOT_EFFECTS.map((e) => e.id))
@@ -96,6 +146,7 @@ export function KotPage() {
                 <p className="font-num leading-none tabular-nums">
                   <span className="text-[44px] font-bold">{found}</span>
                   <span className="ml-1.5 text-[22px] font-semibold text-muted">/ {KOT_TOTAL}</span>
+                  <span className="ml-2 text-[15px] font-semibold text-muted">{unlockPercent(found, KOT_TOTAL)}%</span>
                 </p>
               </div>
               <Button variant={play ? 'secondary' : 'outline'} onClick={togglePlay} aria-pressed={play} className="shrink-0">
@@ -122,6 +173,7 @@ export function KotPage() {
                     </>
                   )}
                 </KotTicket>
+                {!play && shownFound && foundBy.get(shown?.id ?? '') && <Detail found={foundBy.get(shown?.id ?? '')!} timeZone={timeZone} />}
                 {play && (
                   <div className="mt-3 space-y-2">
                     <Button size="lg" className="w-full" onClick={next}>
@@ -148,7 +200,7 @@ export function KotPage() {
                   <ul className="mt-2 grid grid-cols-3 gap-2">
                     {list.map((e) => (
                       <li key={e.id} className="min-w-0">
-                        <Cell effect={e} count={counts.get(e.id)} selected={shown?.id === e.id} onPick={() => void show(e.id)} />
+                        <Cell effect={e} count={counts.get(e.id)} isNew={newIds.has(e.id)} selected={shown?.id === e.id} onPick={() => onPick(e.id)} />
                       </li>
                     ))}
                   </ul>
@@ -162,7 +214,33 @@ export function KotPage() {
   )
 }
 
-function Cell({ effect, count, selected, onPick }: { effect: KotEffect; count: number | undefined; selected: boolean; onPick: () => void }) {
+/** 選んだコットの、初めて会った日時・都市・回数。無い情報は出さない */
+function Detail({ found, timeZone }: { found: KotFound; timeZone: string | null }) {
+  const at = formatFirstSeen(found.firstAt, timeZone)
+  const area = firstAreaLabel(found)
+  return (
+    <dl data-testid="kot-detail" className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-[14px] border border-line bg-surface px-3.5 py-2.5 text-[14px]">
+      {at && (
+        <>
+          <dt className="text-muted">初めて会った</dt>
+          <dd className="font-num font-semibold tabular-nums">{at}</dd>
+        </>
+      )}
+      {area && (
+        <>
+          <dt className="text-muted">場所</dt>
+          <dd className="min-w-0 break-words font-semibold">{area}</dd>
+        </>
+      )}
+      <dt className="text-muted">会った回数</dt>
+      <dd className="font-semibold">
+        <span className="font-num tabular-nums">{found.count}</span>回
+      </dd>
+    </dl>
+  )
+}
+
+function Cell({ effect, count, isNew, selected, onPick }: { effect: KotEffect; count: number | undefined; isNew: boolean; selected: boolean; onPick: () => void }) {
   const base = 'kot-cell kot-cell-tier flex min-h-[132px] w-full flex-col items-center justify-start gap-1 rounded-[14px] border bg-surface px-1.5 pb-2 pt-2.5 text-center'
   const last = SPRITE_FRAMES[effect.sprite] - 1
   if (count === undefined) {
@@ -174,7 +252,12 @@ function Cell({ effect, count, selected, onPick }: { effect: KotEffect; count: n
     )
   }
   return (
-    <button type="button" onClick={onPick} className={cn(base, selected ? 'border-rail ring-2 ring-rail/25' : 'border-line')} aria-label={`${effect.name}（${count}回）を見る`}>
+    <button type="button" onClick={onPick} className={cn(base, 'relative', selected ? 'border-rail ring-2 ring-rail/25' : 'border-line')} aria-label={`${effect.name}（${count}回）を見る${isNew ? '（新しく会えたコット）' : ''}`}>
+      {isNew && (
+        <span data-testid="kot-new" className="kot-new" aria-hidden>
+          NEW
+        </span>
+      )}
       <KotSprite sprite={effect.sprite} frame={last} size={72} />
       <span className="line-clamp-2 w-full break-words text-[13px] font-semibold leading-tight [word-break:keep-all]">{effect.name}</span>
       <span className="mt-auto text-[13px] leading-none text-muted">

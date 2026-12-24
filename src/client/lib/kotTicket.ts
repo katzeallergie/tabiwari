@@ -26,7 +26,7 @@ export function parseKot(raw: unknown): KotDraw | null {
 }
 
 /** 図鑑の発見数（知らない id や重複は数えない） */
-export function discoveredCount(found: readonly KotFound[]): number {
+export function discoveredCount(found: readonly Pick<KotFound, 'effectId' | 'count'>[]): number {
   return new Set(found.map((f) => f.effectId).filter(isKotId)).size
 }
 

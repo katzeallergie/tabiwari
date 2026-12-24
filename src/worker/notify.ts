@@ -14,6 +14,7 @@ import { parsePushPrefs, type NotificationKind, type PushPayload, type PushPrefs
 import { pickReaction, reactionText, type Reaction, type ReactionContext } from '../shared/reactions'
 import type { AppState, Exchange, Expense, Member } from '../shared/types'
 import * as t from './db/schema'
+import { recordSettlementMilestone } from './milestones'
 import { rowToExchange, rowToExpense } from './rows'
 import { sendWebPush, type PushResult, type VapidKeys } from './webpush'
 
@@ -412,6 +413,7 @@ export async function notifySettlementIfCompleted(db: Db, env: PushEnv, deps: No
     const sum = summaryOf(snap)
     if (remainingCount(sum.counts) !== 0 || snap.expenses.length === 0) return
     const nameOf = (id: string) => snap.members.find((m) => m.id === id)?.name ?? ''
+    await recordSettlementMilestone(db, ev.trip.id, ev.actor, ev.expenseId ?? null, nowOf(deps))
     await dispatch(db, env, deps, {
       kind: 'settlement_complete',
       trip: ev.trip,

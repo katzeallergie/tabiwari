@@ -11,7 +11,7 @@ const B = '00000000-0000-4000-8000-0000000000a2'
 const CAT = '00000000-0000-4000-8000-0000000ca001'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
-const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql', '0006_finale.sql']
 
 type Db = { prepare(q: string): { run(): Promise<unknown> } }
 
@@ -129,7 +129,7 @@ describe('コット図鑑 API', () => {
     expect(status).toBe(201)
     expect(body.kot).toMatchObject({ effectId: 'dash', fresh: true, firstTime: true })
     expect(body.kot?.message?.id).toBeTruthy()
-    expect((await getKot(cookie)).found).toEqual([{ effectId: 'dash', count: 1 }])
+    expect((await getKot(cookie)).found).toMatchObject([{ effectId: 'dash', count: 1 }])
   })
 
   it('直近3件は除外され、4件前の演出は再び出る。再び出ても firstTime は初回だけ', async () => {
@@ -157,7 +157,7 @@ describe('コット図鑑 API', () => {
     expect(again.kot).toMatchObject({ effectId: 'dash', fresh: false, firstTime: false })
     expect(again.kot?.message).toEqual(first.kot?.message) // 再送でも同じひとこと
     expect(await drawCount()).toBe(1)
-    expect((await getKot(cookie)).found).toEqual([{ effectId: 'dash', count: 1 }])
+    expect((await getKot(cookie)).found).toMatchObject([{ effectId: 'dash', count: 1 }])
     expect((await getState(cookie)).expenses).toHaveLength(1)
   })
 
@@ -234,7 +234,7 @@ describe('コット図鑑 API', () => {
     expect(((await conf.json()) as Created).kot).toBeUndefined()
     expect((await call(cookie, 'DELETE', `/api/expenses/${body.id}?v=3`)).status).toBe(200)
     expect((await getState(cookie)).expenses).toHaveLength(0)
-    expect((await getKot(cookie)).found).toEqual([{ effectId: 'dash', count: 1 }])
+    expect((await getKot(cookie)).found).toMatchObject([{ effectId: 'dash', count: 1 }])
     expect(await drawCount()).toBe(1)
   })
 
@@ -283,7 +283,7 @@ describe('コット図鑑 API', () => {
     rngImpl = seq(0.1, 0)
     await createExpense(cookie, { title: '秘密のランチ', amount: 123456 })
     const cols = await env.DB.prepare("SELECT name FROM pragma_table_info('kot_draws')").all<{ name: string }>()
-    expect(cols.results.map((c) => c.name).sort()).toEqual(['area_id', 'created_at', 'effect_id', 'expense_id', 'message_id', 'seq'])
+    expect(cols.results.map((c) => c.name).sort()).toEqual(['area_id', 'backfilled', 'created_at', 'effect_id', 'expense_id', 'message_id', 'seq'])
     const dump = JSON.stringify((await env.DB.prepare('SELECT * FROM kot_draws').all()).results)
     expect(dump).not.toContain('秘密のランチ')
     expect(dump).not.toContain('123456')

@@ -7,6 +7,7 @@ import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
 import { CategoryMark } from '@/components/ClassifyPickers'
 import { Collapsible } from '@/components/Collapsible'
+import { FinaleEntryCard } from '@/components/finale/FinaleEntryCard'
 import { NotificationBell } from '@/components/NotificationBell'
 import { ReceiptSheet } from '@/components/ReceiptSheet'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
@@ -195,6 +196,8 @@ export function HomePage() {
           <span className="min-w-0 flex-1 truncate">レポートで内訳を見る</span>
           <ChevronRight className="h-5 w-5 shrink-0 text-muted" aria-hidden />
         </Link>
+
+        <FinaleEntryCard trip={state.trip} />
 
         <section>
           <h2 className="mb-2 flex items-baseline gap-2 px-1 text-[15px] font-bold">

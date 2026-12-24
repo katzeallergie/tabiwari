@@ -1,0 +1,97 @@
+/* 旅行のフィナーレ。軽く短い登場だけ（動き軽減はグローバル規則で実質無効） */
+.finale-rise {
+  animation: finale-rise 420ms var(--ease-ios) backwards;
+  animation-delay: var(--finale-delay, 0ms);
+}
+@keyframes finale-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finale-rise {
+    animation: none;
+  }
+}
+
+/* 切符の束: 背後に少しずらした紙を重ねる */
+.finale-bundle {
+  position: relative;
+  isolation: isolate;
+}
+.finale-bundle::before,
+.finale-bundle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+.finale-bundle::before {
+  transform: translate(5px, 6px) rotate(1.2deg);
+}
+.finale-bundle::after {
+  transform: translate(-4px, 10px) rotate(-1.4deg);
+  opacity: 0.8;
+}
+
+/* 路線図: 駅の点を結ぶ線 */
+.finale-route {
+  position: relative;
+}
+.finale-route::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--color-rail);
+  opacity: 0.85;
+}
+.finale-station {
+  position: relative;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 4px solid var(--color-rail);
+  background: var(--color-surface);
+  flex: none;
+}
+.finale-station-end {
+  background: var(--color-ticket);
+  box-shadow: 0 0 0 3px var(--color-rail);
+  border-color: var(--color-rail);
+}
+
+/* 日付スタンプ */
+.finale-stamp {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 9999px;
+  border: 3px double var(--color-pay);
+  color: var(--color-pay);
+  transform: rotate(-9deg);
+  opacity: 0.9;
+  animation: finale-stamp 380ms 500ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+@keyframes finale-stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-20deg) scale(1.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finale-stamp {
+    animation: none;
+  }
+}

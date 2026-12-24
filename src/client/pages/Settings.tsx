@@ -3,12 +3,14 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { parseRateMicro, rateMicroToInput, type ForeignCurrency } from '@shared/money'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { FinaleSettingsRow } from '@/components/finale/FinaleEntryCard'
 import { PushSettingsBody } from '@/components/PushSettings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
 import { downloadCsv, exchangesCsv, expensesCsv } from '@/lib/csv'
 import { useKotCollection } from '@/lib/kotCollection'
+import { newEffectIds } from '@/lib/kotInfo'
 import { discoveredCount, KOT_TOTAL } from '@/lib/kotTicket'
 import { prefs } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
@@ -192,7 +194,14 @@ function KotSection() {
         </button>
       </div>
       <Link href="/kot" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 active:bg-paper">
-        <span className="font-semibold">コット図鑑</span>
+        <span className="flex items-center gap-2 font-semibold">
+          コット図鑑
+          {data && newEffectIds(data.found).length > 0 && (
+            <span data-testid="kot-new-dot" className="rounded-full bg-pay px-1.5 py-0.5 text-[11px] font-extrabold leading-tight tracking-wide text-white">
+              NEW
+            </span>
+          )}
+        </span>
         <span className="flex shrink-0 items-center gap-1 text-muted">
           <span className="font-num text-[17px] font-semibold tabular-nums text-ink">{count === null ? (error ? '–' : '…') : count}</span>
           <span className="font-num text-[17px] tabular-nums"> / {KOT_TOTAL}</span>
@@ -228,6 +237,12 @@ export function SettingsPage() {
         </Section>
 
         <KotSection />
+
+        {state.trip.endDate && (
+          <Section title="旅のおわり">
+            <FinaleSettingsRow trip={state.trip} />
+          </Section>
+        )}
 
         <Section title="旅行とメンバー">
           <SaveRow

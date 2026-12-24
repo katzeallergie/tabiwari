@@ -20,6 +20,8 @@ export interface TicketToast extends ToastBase {
   currency: Currency
   firstTime: boolean
   catId: string | null
+  /** 達成したマイルストーンのコットの一言（最大 2 件。無ければ空） */
+  milestones: string[]
 }
 /** 「すべて確定しました」の切符 */
 export interface DoneToast extends ToastBase {
@@ -30,6 +32,8 @@ export type ToastState = TextToast | TicketToast | DoneToast
 
 const VISIBLE_MS = 2400
 const TICKET_VISIBLE_MS = 2600
+/** マイルストーンの一言が付くときは、読めるだけ少し長く */
+const TICKET_MILESTONE_VISIBLE_MS = 4200
 const DONE_VISIBLE_MS = 2200
 const EXIT_MS = 160
 
@@ -63,14 +67,17 @@ export interface RecordedTicket {
   firstTime: boolean
   /** 再生する演出 id。null なら切符だけ */
   effectId: string | null
+  /** 達成したマイルストーンの一言（切符の下部に出す。最大 2 件） */
+  milestones?: string[]
 }
 
 /** 新規登録に成功したときの切符。演出の設定がオフなら猫は出さない（切符は必ず出る） */
 export function showRecordedTicket(t: RecordedTicket): void {
   const catId = prefs.getKotPlay() ? t.effectId : null
+  const milestones = (t.milestones ?? []).slice(0, 2)
   present(
-    (id, leaving) => ({ kind: 'ticket', id, leaving, expenseId: t.expenseId, title: t.title, amount: t.amount, currency: t.currency, firstTime: t.firstTime, catId }),
-    TICKET_VISIBLE_MS,
+    (id, leaving) => ({ kind: 'ticket', id, leaving, expenseId: t.expenseId, title: t.title, amount: t.amount, currency: t.currency, firstTime: t.firstTime, catId, milestones }),
+    milestones.length > 0 ? TICKET_MILESTONE_VISIBLE_MS : TICKET_VISIBLE_MS,
   )
 }
 

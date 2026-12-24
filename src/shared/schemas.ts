@@ -157,3 +157,9 @@ export const classifyInputSchema = z
       (v.removeTagIds?.length ?? 0) > 0,
     '変更内容がありません',
   )
+
+/** POST /api/kot/seen */
+export const kotSeenSchema = z.object({
+  effectIds: z.array(z.string().min(1).max(64)).min(1).max(100),
+  memberId: z.string().min(1).max(64).optional(),
+})

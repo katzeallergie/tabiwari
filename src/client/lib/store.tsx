@@ -4,6 +4,7 @@ import { remainingCount, shouldCelebrateCompletion } from '@shared/journey'
 import type { Area, AppState, Category, Expense, Tag } from '@shared/types'
 import { api, ApiError, classificationApi, UNAUTHORIZED_EVENT, type AreaCreate, type ClassifyRequest } from './api'
 import { consumeOwnAction, emitCompletion } from './completion'
+import { runKotBackfillOnce } from './kotBackfill'
 import { prefs } from './prefs'
 import { unsubscribeThisDevice } from './pushClient'
 
@@ -122,6 +123,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', onOnline)
     }
   }, [auth, refresh])
+
+  // 既存の支出へのコット割り当て。認証済みで state が読めたら、1 セッションに 1 回だけ静かに頼む
+  const hasState = state !== null
+  useEffect(() => {
+    if (auth === 'in' && hasState) void runKotBackfillOnce()
+  }, [auth, hasState])
 
   const setViewer = useCallback((id: string) => {
     prefs.setViewer(id)

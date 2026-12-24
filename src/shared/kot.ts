@@ -223,6 +223,14 @@ export interface KotDraw {
 export interface KotFound {
   effectId: string
   count: number
+  /** 最初に出会った日時（kot_draws.created_at。バックフィル分は支出の登録日時） */
+  firstAt: string
+  /** 最初に出会った都市（エリアID・名前・国旗）。記録が無ければ null */
+  firstAreaId: string | null
+  firstAreaName: string | null
+  firstAreaFlag: string | null
+  /** 未確認の NEW（このメンバー/端末がまだ見ていない新規解放）。バックフィル由来だけの発見は常に false */
+  firstSeen: boolean
 }
 
 /** GET /api/kot */

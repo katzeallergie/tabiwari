@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isKotId, type KotCollection } from '@shared/kot'
 import { api } from './api'
+import { KOT_CHANGED_EVENT } from './kotBackfill'
+import { recipientOf } from './push'
+import { useDeviceOwner } from './notifStore'
+import { useStore } from './store'
+import { withSeen } from './kotInfo'
 
 /** 図鑑の発見状態（二人で共有）。開き直したときにすぐ見せられるよう、モジュールで持つ */
-let cache: KotCollection | null = null
+let cache: { memberId: string | null; data: KotCollection } | null = null
 
 function normalize(c: KotCollection): KotCollection {
-  return { found: c.found.filter((f) => isKotId(f.effectId) && Number.isFinite(f.count) && f.count > 0) }
+  return { found: c.found.filter((f) => isKotId(f.effectId) && Number.isFinite(f.count) && f.count > 0).map((f) => ({ ...f, firstSeen: f.firstSeen === true })) }
 }
 
 export interface KotCollectionState {
@@ -15,6 +20,8 @@ export interface KotCollectionState {
   error: string | null
   loading: boolean
   reload: () => void
+  /** NEW を確認済みにする。サーバーに伝わったら表示も更新する。失敗しても黙って無視（再取得で戻る） */
+  markSeen: (ids: string[]) => Promise<void>
 }
 
 /**
@@ -22,7 +29,10 @@ export interface KotCollectionState {
  * 参照するだけで、何も書き込まない。
  */
 export function useKotCollection(): KotCollectionState {
-  const [data, setData] = useState<KotCollection | null>(cache)
+  const { state, viewerId } = useStore()
+  const owner = useDeviceOwner()
+  const memberId = recipientOf(owner, viewerId, state?.members.map((m) => m.id) ?? [])
+  const [data, setData] = useState<KotCollection | null>(cache && cache.memberId === memberId ? cache.data : null)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const seq = useRef(0)
@@ -31,10 +41,11 @@ export function useKotCollection(): KotCollectionState {
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {
-      const raw = await api.get<KotCollection>('/api/kot')
+      const raw = await api.get<KotCollection>(memberId ? `/api/kot?memberId=${encodeURIComponent(memberId)}` : '/api/kot')
       if (!alive.current || mine !== seq.current) return
-      cache = normalize(raw)
-      setData(cache)
+      const next = normalize(raw)
+      cache = { memberId, data: next }
+      setData(next)
       setError(null)
     } catch (e) {
       if (!alive.current || mine !== seq.current) return
@@ -42,7 +53,7 @@ export function useKotCollection(): KotCollectionState {
     } finally {
       if (alive.current && mine === seq.current) setPending(false)
     }
-  }, [])
+  }, [memberId])
 
   useEffect(() => {
     alive.current = true
@@ -55,10 +66,12 @@ export function useKotCollection(): KotCollectionState {
     const onFocus = () => void load()
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onFocus)
+    window.addEventListener(KOT_CHANGED_EVENT, onFocus)
     return () => {
       alive.current = false
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener(KOT_CHANGED_EVENT, onFocus)
     }
   }, [load])
 
@@ -67,5 +80,19 @@ export function useKotCollection(): KotCollectionState {
     void load()
   }, [load])
 
-  return { data, error, loading: pending || (data === null && error === null), reload }
+  const markSeen = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0 || !memberId) return
+      try {
+        await api.post('/api/kot/seen', { effectIds: ids, memberId })
+      } catch {
+        return
+      }
+      if (cache && cache.memberId === memberId) cache = { memberId, data: { found: withSeen(cache.data.found, ids) } }
+      if (alive.current) setData((cur) => (cur ? { found: withSeen(cur.found, ids) } : cur))
+    },
+    [memberId],
+  )
+
+  return { data, error, loading: pending || (data === null && error === null), reload, markSeen }
 }

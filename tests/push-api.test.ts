@@ -18,7 +18,7 @@ const DEV_A2 = '11111111-1111-4111-8111-1111111111a2'
 const DEV_B = '11111111-1111-4111-8111-1111111111b1'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
-const FILES = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql']
+const FILES = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql', '0006_finale.sql']
 const BASE = 'https://tabiwari.example.com'
 const H = { 'content-type': 'application/json', 'x-requested-with': 'tabiwari' }
 const tok = (d: string) => `https://fcm.googleapis.com/fcm/send/${d}-secret-token`
@@ -252,8 +252,8 @@ describe('通知先と文面', () => {
     const msg = json.kot!.message!
     expect(p.title).toBe('たつひこがランチを追加しました')
     expect(p.body).toBe(`€32.00（¥5,600）｜あなたの負担 ¥2,800\n🐾 ${msg.text}`)
-    expect(p).toMatchObject({ url: `/#/expense/${json.id}`, unread: 1, kind: 'expense_added' })
-    const row = (await noteRows(`recipient_member_id = '${B}'`))[0]
+    expect(p).toMatchObject({ url: `/#/expense/${json.id}`, unread: 2 /* 最初の支出のマイルストーン通知を含む */, kind: 'expense_added' })
+    const row = (await noteRows(`recipient_member_id = '${B}' AND kind = 'expense_added'`))[0]
     expect(row.id).toBe(p.notificationId)
     expect(row.reaction_id).toBe(msg.id)
     expect((await env.DB.prepare('SELECT message_id FROM kot_draws WHERE expense_id = ?').bind(json.id).first<{ message_id: string }>())!.message_id).toBe(msg.id)

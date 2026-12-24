@@ -3,6 +3,7 @@
  */
 import { SPRITE_FRAMES, kotById, type KotSprite } from '@shared/kot'
 import { NEW_BUILD } from './kotChoreoFx'
+import { FINALE_BUILD, FINALE_ID, FINALE_MS } from './kotChoreoFinale'
 import {
   BACK, COLOR, EI, EIO, EO, LIN, RUSH, confetti, dust, k, loop, mk, pawPrint, popS, popX, popY, stars, zs,
   type ActorSpec, type B, type Builder, type Ctx, type Key, type ParticleKind, type ParticleSpec, type Plan, type Rest, type YV,
@@ -12,6 +13,7 @@ export * from './kotChoreoKit'
 // ---------- 24 種類の振り付け ----------
 const BUILD: Record<string, Builder> = {
   ...NEW_BUILD,
+  ...FINALE_BUILD,
   // 全力ダッシュ: 左から右へ駆け抜ける。足元に土煙
   dash: (b) => {
     const { D, L, R, sz } = b
@@ -848,6 +850,7 @@ const BUILD: Record<string, Builder> = {
   },
 }
 
+export { FINALE_ID }
 export const CHEER_ID = 'cheer'
 export const CHEER_MS = 1600
 
@@ -860,7 +863,7 @@ export function planFor(id: string, ctx: Ctx): Plan | null {
   const build = BUILD[id]
   if (!build) return null
   const effect = kotById(id)
-  const D = id === CHEER_ID ? CHEER_MS : effect?.ms
+  const D = id === CHEER_ID ? CHEER_MS : id === FINALE_ID ? FINALE_MS : effect?.ms
   if (D === undefined) return null
   const sz = ctx.size
   const b: B = { D, H: ctx.width - ctx.stub / 2 - sz / 2, L: -sz - 8, R: ctx.width + 24, sz, w: ctx.width, stub: ctx.stub }

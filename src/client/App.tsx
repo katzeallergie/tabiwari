@@ -12,6 +12,7 @@ import { ClassifyFlowPage } from '@/pages/ClassifyFlow'
 import { ExchangesPage } from '@/pages/Exchanges'
 import { ExpenseFormPage } from '@/pages/ExpenseForm'
 import { LoginPage, ViewerPicker } from '@/pages/Gate'
+import { FinalePage } from '@/pages/Finale'
 import { HomePage } from '@/pages/Home'
 import { KotPage } from '@/pages/Kot'
 import { ManagePage } from '@/pages/Manage'
@@ -48,6 +49,7 @@ export function App() {
         <Route path="/classify/flow" component={ClassifyFlowPage} />
         <Route path="/classify" component={ClassifyPage} />
         <Route path="/kot" component={KotPage} />
+        <Route path="/finale" component={FinalePage} />
         <Route path="/manage" component={ManagePage} />
         <Route path="/notifications" component={NotificationsPage} />
         <Route>

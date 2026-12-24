@@ -16,6 +16,7 @@ export function rowToExpense(r: typeof t.expenses.$inferSelect, tagIds: string[]
     areaId: r.areaId,
     categoryId: r.categoryId,
     tagIds,
+    createdBy: r.createdByMemberId,
     version: r.version,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,

@@ -12,7 +12,7 @@ const B = '00000000-0000-4000-8000-0000000000a2'
 const TRIP = '00000000-0000-4000-8000-000000000001'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
-const ALL = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql']
+const ALL = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql', '0006_finale.sql']
 
 // 0004 が投入する初期エリアのID
 const AT = '00000000-0000-4000-8000-0000000c0001'
@@ -185,7 +185,7 @@ describe('マイグレーション 0004', () => {
       expect(a.counts).toMatchObject({ cash: 1, confirmed: 2, provisional: 1, pending: 1 })
       // 既存支出は未分類のまま、金額・負担割合なども同一
       for (const e of post.expenses) expect(e).toMatchObject({ areaId: null, categoryId: null, tagIds: [] })
-      const stripped = (e: Expense) => ({ ...e, areaId: null, categoryId: null, tagIds: [] })
+      const stripped = (e: Expense) => ({ ...e, areaId: null, categoryId: null, tagIds: [], createdBy: null })
       expect(post.expenses.map(stripped)).toEqual(pre.expenses.map(stripped))
       expect(post.categories).toEqual([])
       expect(post.tags).toEqual([])

@@ -14,6 +14,7 @@ import {
   confirmInputSchema,
   exchangeInputSchema,
   expenseInputSchema,
+  kotSeenSchema,
   foreignCurrencySchema,
   loginSchema,
   memberInputSchema,
@@ -27,7 +28,7 @@ import {
   walletRenameSchema,
 } from '../shared/schemas'
 import { COMMON_AREA_FLAG, COMMON_AREA_NAME, nameKey, pickCategoryColor } from '../shared/classification'
-import { conditionTags, isKotId, pickKot, type KotCollection, type KotDraw } from '../shared/kot'
+import { conditionTags, isKotId, pickKot, type KotCollection, type KotDraw, type KotFound } from '../shared/kot'
 import {
   deviceInputSchema,
   notificationReadSchema,
@@ -41,6 +42,7 @@ import {
   type PushDevice,
 } from '../shared/push'
 import { reactionText, type Reaction } from '../shared/reactions'
+import { milestoneText, type MilestoneItem, type MilestoneList, type MilestoneMeta } from '../shared/milestones'
 import type { Area, AppState, Category, Expense, PayMethod, Tag } from '../shared/types'
 import { checkPasscode, SESSION_MAX_AGE_SEC, signSession, verifySession } from './auth'
 import * as t from './db/schema'
@@ -59,6 +61,8 @@ import {
   type PushEnv,
   type TripLite,
 } from './notify'
+import { backfillKot } from './kotBackfill'
+import { evaluateMilestones } from './milestones'
 import { rowToExchange, rowToExpense } from './rows'
 import { b64urlDecode, isAllowedPushEndpoint } from './webpush'
 
@@ -124,6 +128,14 @@ function rowToCategory(r: typeof t.categories.$inferSelect): Category {
 
 function rowToTag(r: typeof t.tags.$inferSelect): Tag {
   return { id: r.id, name: r.name, emoji: r.emoji, sortOrder: r.sortOrder, archivedAt: r.archivedAt, lastUsedAt: r.lastUsedAt }
+}
+
+/** event_key `milestone:${key}:${memberId}` からマイルストーンのキーを取り出す（キー自体に ':' を含む） */
+function milestoneKeyOf(eventKey: string): string | null {
+  if (!eventKey.startsWith('milestone:')) return null
+  const rest = eventKey.slice('milestone:'.length)
+  const i = rest.lastIndexOf(':')
+  return i > 0 ? rest.slice(0, i) : null
 }
 
 /** D1 は 1 クエリの束縛変数が 100 個までなので、IN 句は分割する */
@@ -317,15 +329,95 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
     return c.json(state)
   })
 
-  /** ふたりで共有するコット図鑑。発見した演出と回数だけを返す（支出の内容は含まない） */
+  /** この端末（x-device-id）の所有者。未登録は null */
+  const deviceOwner = async (c: AppContext, db: DrizzleD1Database, tripId: string): Promise<string | null> => actorOf(db, tripId, deviceHeader(c))
+
+  /**
+   * ふたりで共有するコット図鑑。発見した演出・回数・最初の遭遇（日時と都市）を返す（支出の内容は含まない）。
+   * firstSeen（NEW）は共有ではなくメンバー単位: ?memberId= か x-device-id の所有者の kot_seen で判定する（特定できなければ false）。
+   */
   app.get('/api/kot', async (c) => {
-    const db = drizzle(c.env.DB)
-    const rows = await db
-      .select({ effectId: t.kotDraws.effectId, count: sql<number>`count(*)` })
-      .from(t.kotDraws)
-      .groupBy(t.kotDraws.effectId)
-    const found = rows.filter((r) => isKotId(r.effectId)).map((r) => ({ effectId: r.effectId, count: Number(r.count) }))
+    const { db, trip, members } = await loadTrip(c)
+    const q = c.req.query('memberId')
+    if (q !== undefined && !members.some((m) => m.id === q)) throw new ApiError(400, 'VALIDATION', 'メンバーが不正です')
+    const memberId = q ?? (await deviceOwner(c, db, trip.id))
+    const [draws, seenRows, areaRows] = await Promise.all([
+      db.select().from(t.kotDraws).orderBy(asc(t.kotDraws.createdAt), asc(t.kotDraws.seq)),
+      memberId ? db.select().from(t.kotSeen).where(eq(t.kotSeen.memberId, memberId)) : Promise.resolve([]),
+      db.select().from(t.areas).where(eq(t.areas.tripId, trip.id)),
+    ])
+    const seen = new Set(seenRows.map((r) => r.effectId))
+    const areaById = new Map(areaRows.map((a) => [a.id, a]))
+    const flagOf = (a: (typeof areaRows)[number]): string | null => a.flag ?? (a.parentId ? (areaById.get(a.parentId)?.flag ?? null) : null)
+    const byEffect = new Map<string, { first: (typeof draws)[number]; count: number; live: boolean }>()
+    for (const d of draws) {
+      if (!isKotId(d.effectId)) continue
+      const cur = byEffect.get(d.effectId)
+      if (!cur) byEffect.set(d.effectId, { first: d, count: 1, live: d.backfilled !== 1 })
+      else {
+        cur.count += 1
+        if (d.backfilled !== 1) cur.live = true
+      }
+    }
+    const found: KotFound[] = [...byEffect.entries()].map(([effectId, v]) => {
+      const area = v.first.areaId ? areaById.get(v.first.areaId) : undefined
+      return {
+        effectId,
+        count: v.count,
+        firstAt: v.first.createdAt,
+        firstAreaId: area?.id ?? null,
+        firstAreaName: area?.name ?? null,
+        firstAreaFlag: area ? flagOf(area) : null,
+        firstSeen: memberId !== null && v.live && !seen.has(effectId),
+      }
+    })
     return c.json({ found } satisfies KotCollection)
+  })
+
+  /** NEW を確認済みにする（メンバー単位）。memberId 省略時は x-device-id の所有者 */
+  app.post('/api/kot/seen', async (c) => {
+    const input = await parse(c, kotSeenSchema)
+    const { db, trip, members } = await loadTrip(c)
+    const memberId = await resolveMember(c, input.memberId, members.map((m) => m.id), db, trip.id)
+    const ids = [...new Set(input.effectIds.filter(isKotId))]
+    const now = new Date().toISOString()
+    for (const part of chunk(ids)) {
+      await db.insert(t.kotSeen).values(part.map((effectId) => ({ memberId, effectId, seenAt: now }))).onConflictDoNothing()
+    }
+    return c.json({ ok: true, memberId, marked: ids.length })
+  })
+
+  /**
+   * 既存の支出への割り当て（コットの抽選結果と、過去分のマイルストーン）。冪等で、何度呼んでも同じ結果。
+   * 通知・push は作らない。割り当て済みなら即座に { assigned: 0 }。
+   */
+  app.post('/api/kot/backfill', async (c) => {
+    const { db, trip, members } = await loadTrip(c)
+    const { assigned } = await backfillKot(db, trip.id, rng)
+    let milestones = 0
+    const none = (await db.select({ n: sql<number>`count(*)` }).from(t.milestones).where(eq(t.milestones.tripId, trip.id)))[0]
+    if (assigned > 0 || Number(none?.n ?? 0) === 0) {
+      const r = await evaluateMilestones(db, { tripId: trip.id, memberIds: members.map((m) => m.id), actor: null, newExpenseId: null, kotNew: false, now: new Date() })
+      milestones = r.recorded
+    }
+    return c.json({ assigned, milestones })
+  })
+
+  app.get('/api/milestones', async (c) => {
+    const { db, trip } = await loadTrip(c)
+    const rows = await db.select().from(t.milestones).where(eq(t.milestones.tripId, trip.id)).orderBy(asc(t.milestones.achievedAt), asc(t.milestones.key))
+    const items: MilestoneItem[] = []
+    for (const r of rows) {
+      let meta: MilestoneMeta
+      try {
+        meta = JSON.parse(r.meta) as MilestoneMeta
+      } catch {
+        meta = {}
+      }
+      const text = milestoneText(r.key, meta)
+      if (text) items.push({ key: r.key, text, achievedAt: r.achievedAt, memberId: r.memberId, expenseId: r.expenseId, meta })
+    }
+    return c.json({ milestones: items } satisfies MilestoneList)
   })
 
   app.put('/api/trip', async (c) => {
@@ -484,6 +576,7 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
     const { db, trip, members } = await loadTrip(c)
     const v = await normalizeExpense(c, trip.id, input, members.map((m) => m.id))
     const now = new Date().toISOString()
+    const createdBy = await actorOf(db, trip.id, deviceHeader(c))
     // 再送（同じIDが登録済み）のときは、その後にアーカイブされた分類でも失敗させない
     const already = (await db.select({ id: t.expenses.id }).from(t.expenses).where(and(eq(t.expenses.id, v.id), eq(t.expenses.tripId, trip.id))))[0]
     const cls = already
@@ -506,6 +599,7 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
         shares: JSON.stringify(v.shares),
         areaId: input.areaId ?? null,
         categoryId: input.categoryId,
+        createdByMemberId: createdBy,
         version: 1,
         createdAt: now,
         updatedAt: now,
@@ -532,6 +626,24 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
     } catch (e) {
       console.error('kot draw failed:', e instanceof Error ? e.message : 'unknown')
     }
+    // マイルストーン（付加機能。失敗しても登録は成功のまま）。通知履歴にだけ残し、push は送らない
+    let achieved: { key: string; text: string }[] = []
+    if (created) {
+      try {
+        achieved = (
+          await evaluateMilestones(db, {
+            tripId: trip.id,
+            memberIds: members.map((m) => m.id),
+            actor: createdBy,
+            newExpenseId: v.id,
+            kotNew: !!kot && kot.fresh && kot.firstTime,
+            now: (notifyDeps.now ?? (() => new Date()))(),
+          })
+        ).live
+      } catch (e) {
+        console.error('milestone failed:', e instanceof Error ? e.name : 'unknown')
+      }
+    }
     const tagIds = (await tagIdMap(db, trip.id)).get(row.id)
     const created201 = rowToExpense(row, tagIds)
     if (created) {
@@ -541,7 +653,7 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
         notifyExpenseEvent(db, c.env, notifyDeps, { kind: 'expense_added', trip: tripLite(trip), expense: created201, actor: await actorOf(db, trip.id, devId), messageId }),
       )
     }
-    return c.json({ ...created201, ...(kot ? { kot } : {}) }, 201)
+    return c.json({ ...created201, ...(kot ? { kot } : {}), ...(achieved.length > 0 ? { milestones: achieved } : {}) }, 201)
   })
 
   app.put('/api/expenses/:id', async (c) => {
@@ -1213,6 +1325,7 @@ export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) 
       kotEffectId: effectId && isKotId(effectId) ? effectId : null,
       createdAt: n.createdAt,
       readAt: n.readAt,
+      milestoneKey: n.kind === 'milestone' ? milestoneKeyOf(n.eventKey) : null,
       url: n.kind === 'expense_added' || n.kind === 'expense_updated' ? `/#/expense/${n.expenseId}` : '/#/',
     }))
     const last = page[page.length - 1]?.n

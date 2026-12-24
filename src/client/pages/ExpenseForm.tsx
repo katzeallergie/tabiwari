@@ -17,6 +17,7 @@ import { api, ApiError } from '@/lib/api'
 import { browserStore, readLastArea, recordLastArea } from '@/lib/classifyPrefs'
 import { markOwnAction } from '@/lib/completion'
 import { setFlash } from '@/lib/flash'
+import { ticketMilestones } from '@/lib/kotInfo'
 import { parseKot } from '@/lib/kotTicket'
 import { prefs, useDraft } from '@/lib/prefs'
 import { useLoaded } from '@/lib/store'
@@ -246,6 +247,7 @@ function ExpenseFormInner({ existing }: { existing?: Expense }) {
             currency: form.currency,
             firstTime: draw?.fresh === true && draw.firstTime,
             effectId: effect?.id ?? null,
+            milestones: ticketMilestones(created),
           })
         } catch {
           /* 切符が出せなくても保存は成功している */

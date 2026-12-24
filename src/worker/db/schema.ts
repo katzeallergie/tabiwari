@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 
 export const trips = sqliteTable('trips', {
   id: text('id').primaryKey(),
@@ -40,6 +40,8 @@ export const expenses = sqliteTable(
     shares: text('shares').notNull(),
     areaId: text('area_id'),
     categoryId: text('category_id'),
+    /** 登録した端末の所有者メンバー。不明・既存の行は null */
+    createdByMemberId: text('created_by_member_id'),
     version: integer('version').notNull().default(1),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -75,7 +77,33 @@ export const kotDraws = sqliteTable('kot_draws', {
   /** コットのひとこと（定義済みメッセージID）と、出会った場所（エリアID）。古い抽選は null */
   messageId: text('message_id'),
   areaId: text('area_id'),
+  /** 既存の支出への割り当て（バックフィル）で作られた行は 1 */
+  backfilled: integer('backfilled'),
 })
+
+export const kotSeen = sqliteTable(
+  'kot_seen',
+  {
+    memberId: text('member_id').notNull(),
+    effectId: text('effect_id').notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.memberId, t.effectId] })],
+)
+
+export const milestones = sqliteTable(
+  'milestones',
+  {
+    id: text('id').primaryKey(),
+    tripId: text('trip_id').notNull(),
+    key: text('key').notNull(),
+    achievedAt: text('achieved_at').notNull(),
+    memberId: text('member_id'),
+    expenseId: text('expense_id'),
+    meta: text('meta').notNull().default('{}'),
+  },
+  (t) => [unique('milestones_trip_key').on(t.tripId, t.key)],
+)
 
 export const pushDevices = sqliteTable(
   'push_devices',
@@ -112,7 +140,7 @@ export const notifications = sqliteTable(
     tripId: text('trip_id').notNull(),
     recipientMemberId: text('recipient_member_id').notNull(),
     actorMemberId: text('actor_member_id'),
-    kind: text('kind', { enum: ['expense_added', 'expense_updated', 'expense_deleted', 'settlement_complete'] }).notNull(),
+    kind: text('kind', { enum: ['expense_added', 'expense_updated', 'expense_deleted', 'settlement_complete', 'milestone'] }).notNull(),
     expenseId: text('expense_id'),
     eventKey: text('event_key').notNull().unique(),
     title: text('title').notNull(),

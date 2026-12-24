@@ -1,4 +1,4 @@
-import { Bell, ChevronLeft, PawPrint } from 'lucide-react'
+import { Bell, ChevronLeft, PawPrint, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'wouter'
 import { kotById } from '@shared/kot'
@@ -152,15 +152,17 @@ export function NotificationsPage() {
             {items.map((n) => {
               const unreadItem = !n.readAt
               const effect = n.kotEffectId ? kotById(n.kotEffectId) : undefined
+              const milestone = n.kind === 'milestone'
               return (
                 <li key={n.id} data-unread={unreadItem ? 'true' : 'false'} className="relative">
                   {unreadItem && <span className="absolute inset-y-0 left-0 w-1.5 bg-ticket" aria-hidden />}
                   <button type="button" onClick={() => open(n)} className="block min-h-14 w-full px-4 py-3 pl-5 text-left active:bg-paper">
                     <span className="flex items-start gap-2">
+                      {milestone && <Sparkles data-testid="milestone-icon" className="mt-0.5 h-4 w-4 shrink-0 text-[#c79a00]" aria-hidden />}
                       <span className={cn('min-w-0 flex-1 break-words text-[15px] leading-snug', unreadItem ? 'font-bold text-ink' : 'font-semibold text-muted')}>{n.title}</span>
                       <span className="shrink-0 pt-0.5 text-[12px] text-muted">{timeLabel(n.createdAt)}</span>
                     </span>
-                    {n.amountLine && <span className={cn('mt-0.5 block font-num text-[15px] tabular-nums', unreadItem ? 'text-ink' : 'text-muted')}>{n.amountLine}</span>}
+                    {!milestone && n.amountLine && <span className={cn('mt-0.5 block font-num text-[15px] tabular-nums', unreadItem ? 'text-ink' : 'text-muted')}>{n.amountLine}</span>}
                     {n.reactionText && (
                       <span className="mt-0.5 flex items-center gap-1 text-[13px] text-muted">
                         <PawPrint className="h-3.5 w-3.5 shrink-0 text-rail" aria-hidden />
