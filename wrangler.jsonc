@@ -18,5 +18,7 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Web Push。秘密鍵は Secret（VAPID_PRIVATE_KEY）。公開鍵（公開してよい値）をここに置く
+  "vars": { "VAPID_PUBLIC_KEY": "BECkZxPZzp4hvq4VixLM9K65vI9-BHIHg8pt8V17InK7VeTZJFAFrba0wbBk9VjgyUXhqN-t5L3rRjrOojv7Ysc", "VAPID_SUBJECT": "https://tabiwari.kotcore.dev" },
   "observability": { "enabled": true }
 }

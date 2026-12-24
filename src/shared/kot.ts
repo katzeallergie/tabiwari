@@ -49,11 +49,14 @@ export type KotMotion =
   | 'tap'
   | 'zoom'
 
-/** 抽選の条件タグ。特別枠の候補に加わる */
-export type KotCondition = 'morning' | 'night' | 'cash' | 'card'
+/**
+ * 抽選の条件タグ。条件つきの演出は、タグが揃ったときだけ候補に加わる。
+ * morning/night = 現地の時間帯、cash/card = 支払い方法、xmas = クリスマス期間（12/20〜26）、winter = 冬（12〜2 月）
+ */
+export type KotCondition = 'morning' | 'night' | 'cash' | 'card' | 'xmas' | 'winter'
 
-/** 0 = 通常 / 1 = レア / 2 = 特別 */
-export type KotTier = 0 | 1 | 2
+/** 0 = Normal / 1 = Rare / 2 = Super Rare / 3 = Ultra Rare / 4 = Legendary */
+export type KotTier = 0 | 1 | 2 | 3 | 4
 
 export interface KotEffect {
   /** 保存される安定ID */
@@ -63,46 +66,71 @@ export interface KotEffect {
   motion: KotMotion
   when?: KotCondition
   tier: KotTier
-  /** 演出の長さ（ms）。通常 850 / レア 1250 / 特別 1650。最長 2 秒 */
+  /** 演出の長さ（ms）。Normal 850 / Rare 1250 / Super 1650 / Ultra 2000 / Legendary 2400。最長 2.5 秒以内 */
   ms: number
 }
 
-type Row = readonly [id: string, name: string, sprite: KotSprite, motion: KotMotion, when?: KotCondition]
+/** レア度ごとの演出の長さ（ms） */
+export const KOT_TIER_MS: Record<KotTier, number> = { 0: 850, 1: 1250, 2: 1650, 3: 2000, 4: 2400 }
 
-// 並び順が tier を決める: 先頭 10 件=通常、次の 6 件=レア、残り（条件付き 4 種を含む）=特別
+type Row = readonly [id: string, name: string, sprite: KotSprite, motion: KotMotion, tier: KotTier, when?: KotCondition]
+
+// 並び順は抽選の候補順（グループの中は一様に選ぶ）。既存 24 種の id と順序は変えない。新しい演出は各グループの末尾に足す
 const ROWS: readonly Row[] = [
-  ['dash', '全力ダッシュ', 'run', 'dash'],
-  ['stroll', 'おさんぽ', 'walk', 'slide'],
-  ['hello', 'ひょっこり', 'peek', 'rise'],
-  ['sit', 'ちょこん', 'idle', 'pop'],
-  ['leap', 'ひとっとび', 'jump', 'arc'],
-  ['nap', 'すやすや', 'sleep', 'settle'],
-  ['paw', 'ハイタッチ', 'punch', 'pop'],
-  ['flop', 'ごろん', 'belly', 'roll'],
-  ['wake', 'のびのび', 'stretch', 'settle'],
-  ['read', '明細チェック', 'receipt', 'rise'],
-  ['parcel', '箱の中から', 'box', 'pop'],
-  ['thief', 'レシート泥棒', 'receipt', 'escape'],
-  ['bat', 'コインに夢中', 'coin', 'tap'],
-  ['pounce', '猫パンチ', 'punch', 'tap'],
-  ['tumble', 'へそ天すべり', 'belly', 'slide'],
-  ['skate', 'カードサーフィン', 'surf', 'arc'],
-  ['king', '王様コット', 'crown', 'rise'],
-  ['parade', 'コット大行進', 'run', 'dash'],
-  ['giant', 'どアップ！', 'peek', 'zoom'],
-  ['royal', '王様の着地', 'crown', 'arc'],
-  ['morning', '朝のあくび', 'stretch', 'rise', 'morning'],
-  ['night', 'おやすみ', 'sleep', 'settle', 'night'],
-  ['cash', '小銭ころころ', 'coin', 'slide', 'cash'],
-  ['card', 'カードで出発', 'surf', 'escape', 'card'],
+  // Normal
+  ['dash', '全力ダッシュ', 'run', 'dash', 0],
+  ['stroll', 'おさんぽ', 'walk', 'slide', 0],
+  ['hello', 'ひょっこり', 'peek', 'rise', 0],
+  ['sit', 'ちょこん', 'idle', 'pop', 0],
+  ['leap', 'ひとっとび', 'jump', 'arc', 0],
+  ['nap', 'すやすや', 'sleep', 'settle', 0],
+  ['paw', 'ハイタッチ', 'punch', 'pop', 0],
+  ['flop', 'ごろん', 'belly', 'roll', 0],
+  ['wake', 'のびのび', 'stretch', 'settle', 0],
+  ['read', '明細チェック', 'receipt', 'rise', 0],
+  // Rare
+  ['parcel', '箱の中から', 'box', 'pop', 1],
+  ['thief', 'レシート泥棒', 'receipt', 'escape', 1],
+  ['bat', 'コインに夢中', 'coin', 'tap', 1],
+  ['pounce', '猫パンチ', 'punch', 'tap', 1],
+  ['tumble', 'へそ天すべり', 'belly', 'slide', 1],
+  ['skate', 'カードサーフィン', 'surf', 'arc', 1],
+  ['startle', 'びっくり！', 'idle', 'pop', 1],
+  ['munch', 'もぐもぐ', 'idle', 'settle', 1],
+  // Super Rare（条件つきは、タグが揃ったときだけ候補に入る）
+  ['king', '王様コット', 'crown', 'rise', 2],
+  ['parade', 'コット大行進', 'run', 'dash', 2],
+  ['giant', 'どアップ！', 'peek', 'zoom', 2],
+  ['suitcase', 'いってきます', 'punch', 'pop', 2],
+  ['morning', '朝のあくび', 'stretch', 'rise', 2, 'morning'],
+  ['night', 'おやすみ', 'sleep', 'settle', 2, 'night'],
+  ['cash', '小銭ころころ', 'coin', 'slide', 2, 'cash'],
+  ['card', 'カードで出発', 'surf', 'escape', 2, 'card'],
+  ['snow', '雪あそび', 'punch', 'pop', 2, 'winter'],
+  // Ultra Rare
+  ['royal', '王様の着地', 'crown', 'arc', 3],
+  ['castle', 'お城のコット', 'idle', 'rise', 3],
+  ['santa', 'サンタコット', 'idle', 'pop', 3, 'xmas'],
+  // Legendary
+  ['legend', '伝説のコット', 'crown', 'rise', 4],
 ]
 
-export const KOT_EFFECTS: readonly KotEffect[] = ROWS.map(([id, name, sprite, motion, when], i) => {
-  const tier: KotTier = i < 10 ? 0 : i < 16 ? 1 : 2
-  return { id, name, sprite, motion, ...(when ? { when } : {}), tier, ms: tier === 0 ? 850 : tier === 1 ? 1250 : 1650 }
-})
+export const KOT_EFFECTS: readonly KotEffect[] = ROWS.map(([id, name, sprite, motion, tier, when]) => ({
+  id,
+  name,
+  sprite,
+  motion,
+  ...(when ? { when } : {}),
+  tier,
+  ms: KOT_TIER_MS[tier],
+}))
 
-export const KOT_TIER_LABEL: Record<KotTier, string> = { 0: 'いつもの', 1: 'めずらしい', 2: 'とくべつ' }
+/** レア度の表示名（確率は図鑑にも出さない） */
+export const KOT_TIER_LABEL: Record<KotTier, string> = { 0: 'ノーマル', 1: 'レア', 2: 'スーパーレア', 3: 'ウルトラレア', 4: 'レジェンド' }
+/** 英語の短い名前（図鑑の見出しの添え字） */
+export const KOT_TIER_EN: Record<KotTier, string> = { 0: 'Normal', 1: 'Rare', 2: 'Super Rare', 3: 'Ultra Rare', 4: 'Legendary' }
+/** 並び順（図鑑は上からレア度の低い順） */
+export const KOT_TIERS: readonly KotTier[] = [0, 1, 2, 3, 4]
 
 const BY_ID = new Map(KOT_EFFECTS.map((e) => [e.id, e]))
 
@@ -127,25 +155,46 @@ export function methodTag(method: 'card' | 'cash' | 'wallet'): 'cash' | 'card' |
   return method === 'cash' ? 'cash' : method === 'card' ? 'card' : null
 }
 
-export function conditionTags(method: 'card' | 'cash' | 'wallet', localHour: number | undefined): KotCondition[] {
+/**
+ * 日付（旅行の現地の YYYY-MM-DD）から季節のタグ。xmas は 12/20〜12/26、winter は 12〜2 月。
+ * 日付が無い・壊れているときは空。
+ */
+export function seasonTags(localDate: string | undefined): KotCondition[] {
+  const m = localDate === undefined ? null : /^\d{4}-(\d{2})-(\d{2})$/.exec(localDate)
+  if (!m) return []
+  const month = Number(m[1])
+  const day = Number(m[2])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return []
+  const tags: KotCondition[] = []
+  if (month === 12 && day >= 20 && day <= 26) tags.push('xmas')
+  if (month === 12 || month <= 2) tags.push('winter')
+  return tags
+}
+
+/**
+ * 抽選に渡す条件タグ。localDate（旅行の現地日付 YYYY-MM-DD）は省略可で、省略すると季節の演出は出ない（従来どおり）。
+ * 呼び出し側は `pickKot(recent, conditionTags(method, localHour, localDate), rng)` と渡す。
+ */
+export function conditionTags(method: 'card' | 'cash' | 'wallet', localHour: number | undefined, localDate?: string): KotCondition[] {
   const tags: KotCondition[] = []
   const m = methodTag(method)
   if (m) tags.push(m)
   const t = localHour === undefined ? null : timeTag(localHour)
   if (t) tags.push(t)
+  tags.push(...seasonTags(localDate))
   return tags
 }
 
-/** 通常 70% / レア 25% / 特別 5%（グループ確率）。境界は roll < 0.7 → 通常、roll < 0.95 → レア */
+/** 確率: Normal 60% / Rare 25% / Super Rare 10% / Ultra Rare 4% / Legendary 1%。境界は 0.60 / 0.85 / 0.95 / 0.99 */
 export function tierOf(roll: number): KotTier {
-  return roll < 0.7 ? 0 : roll < 0.95 ? 1 : 2
+  return roll < 0.6 ? 0 : roll < 0.85 ? 1 : roll < 0.95 ? 2 : roll < 0.99 ? 3 : 4
 }
 
 /**
  * 演出を 1 つ選ぶ。
- * - グループ（通常/レア/特別）を確率で決め、そのグループから一様に選ぶ
- * - 条件付きの 4 種は、条件タグが揃ったときだけ特別グループの候補に加わる
- * - recent（古い順）の直近 3 件は除外する。候補が尽きるときだけ除外しない
+ * - レア度を確率で決め、そのレア度の候補から一様に選ぶ
+ * - 条件つきの演出は、条件タグが揃ったときだけ候補に加わる
+ * - recent（古い順）の直近 3 件は除外する。種類の少ないレア度（Legendary など）で候補が尽きるときは、除外をゆるめる
  * - 支出額は問わない
  */
 export function pickKot(

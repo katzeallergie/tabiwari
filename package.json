@@ -15,7 +15,8 @@
     "db:migrate:local": "wrangler d1 migrations apply tabiwari --local",
     "db:migrate:remote": "wrangler d1 migrations apply tabiwari --remote",
     "deploy": "pnpm build && wrangler deploy",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "vapid:generate": "node scripts/vapid-generate.mjs"
   },
   "dependencies": {
     "@fontsource/barlow-semi-condensed": "^5.3.1",

@@ -6,6 +6,10 @@ export type PayMethod = 'card' | 'cash' | 'wallet'
 export interface Trip {
   id: string
   name: string
+  /** 旅行の期間（YYYY-MM-DD）と現地タイムゾーン（IANA）。未設定は null */
+  startDate?: string | null
+  endDate?: string | null
+  timezone?: string | null
 }
 
 export interface Member {
@@ -49,7 +53,7 @@ export interface Expense {
 }
 
 /** POST /api/expenses のレスポンス。kot は新規登録のときだけ付く（抽選に失敗した場合は無い） */
-export type CreatedExpense = Expense & { kot?: KotDraw }
+export type CreatedExpense = Expense & { kot?: KotDraw & { message?: { id: string; text: string } } }
 
 export interface Exchange {
   id: string

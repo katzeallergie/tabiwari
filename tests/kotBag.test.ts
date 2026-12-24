@@ -13,21 +13,21 @@ function seeded(seed: number) {
 }
 
 describe('シャッフルバッグ（コットと遊ぶ）', () => {
-  it('24 回のタップで全種類がちょうど 1 回ずつ出る', () => {
+  it('全種類を出し切る回数のタップで全種類がちょうど 1 回ずつ出る', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const bag = createBag(IDS, seeded(seed))
       const drawn = Array.from({ length: IDS.length }, () => bag.next())
-      expect(new Set(drawn).size).toBe(24)
+      expect(new Set(drawn).size).toBe(IDS.length)
       expect([...drawn].sort()).toEqual([...IDS].sort())
     }
   })
 
-  it('48 回なら全種類が 2 回ずつ。混ぜ直しの境目で同じものが続けて出ない', () => {
+  it('その 2 倍なら全種類が 2 回ずつ。混ぜ直しの境目で同じものが続けて出ない', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const bag = createBag(IDS, seeded(seed))
-      const drawn = Array.from({ length: 96 }, () => bag.next())
+      const drawn = Array.from({ length: IDS.length * 4 }, () => bag.next())
       for (let round = 0; round < 4; round++) {
-        expect(new Set(drawn.slice(round * 24, round * 24 + 24)).size).toBe(24)
+        expect(new Set(drawn.slice(round * IDS.length, round * IDS.length + IDS.length)).size).toBe(IDS.length)
       }
       for (let i = 1; i < drawn.length; i++) expect(drawn[i]).not.toBe(drawn[i - 1])
     }

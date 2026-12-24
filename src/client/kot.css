@@ -126,6 +126,7 @@
   will-change: transform;
 }
 .kot-sprite {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
@@ -187,6 +188,49 @@
   height: 2px;
   border-radius: 2px;
   background: linear-gradient(90deg, transparent, var(--color-ink));
+}
+
+/* 猫に付ける小物（猫の層の中。基準点に 0 サイズの箱を置く） */
+.kot-prop {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.kot-prop-art {
+  position: absolute;
+  display: block;
+}
+.kot-prop-art > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.kot-p-flake svg,
+.kot-p-star svg,
+.kot-p-rays svg {
+  overflow: visible;
+}
+.kot-p-snow {
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 38%, #fff 0, #fff 55%, #dcecf5 100%);
+  box-shadow: 0 0 0 0.6px #a9d0e3;
+}
+.kot-p-puff {
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 38%, #fff 0, #f2f8fc 55%, #cfe3ee 100%);
+}
+.kot-p-ring {
+  border: 2px solid var(--kot-c, #f5c842);
+  border-radius: 50%;
+  background: transparent;
+}
+.kot-p-crumb {
+  border-radius: 45% 55% 50% 50%;
+  background: var(--kot-c, #d9b27c);
 }
 
 /* ---- 図鑑 ---- */
@@ -275,4 +319,51 @@
   border-bottom: 1px solid var(--color-line);
   border-left: 1px solid var(--color-line);
   transform: translateY(-50%) rotate(45deg);
+}
+
+/* ---- レア度（図鑑の区分の色）---- */
+.kot-tier {
+  --tier: #7c8b85;
+  --tier-soft: #eef2f0;
+}
+.kot-tier-1 {
+  --tier: #2f7fc4;
+  --tier-soft: #e6f0fa;
+}
+.kot-tier-2 {
+  --tier: #7f55c7;
+  --tier-soft: #f0eafa;
+}
+.kot-tier-3 {
+  --tier: #d6416f;
+  --tier-soft: #fbe9ef;
+}
+.kot-tier-4 {
+  --tier: #b8860b;
+  --tier-soft: #fff3cf;
+}
+.kot-tier-chip {
+  flex: none;
+  border-radius: 6px;
+  padding: 1px 7px;
+  background: var(--tier-soft);
+  color: var(--tier);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 20px;
+}
+.kot-tier-4 .kot-tier-chip {
+  background: linear-gradient(100deg, #ffe9a0, #f5c842 45%, #ffe9a0);
+  color: #6b4a00;
+}
+.kot-tier-text {
+  color: var(--tier);
+  font-weight: 700;
+}
+.kot-tier .kot-cell-tier {
+  border-color: color-mix(in srgb, var(--tier) 22%, var(--color-line));
+}
+.kot-tier-4 .kot-cell-tier {
+  background: linear-gradient(180deg, #fffaf0, var(--color-surface));
 }

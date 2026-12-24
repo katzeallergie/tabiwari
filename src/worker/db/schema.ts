@@ -3,6 +3,10 @@ import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlit
 export const trips = sqliteTable('trips', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
+  /** 旅行の期間（YYYY-MM-DD）と現地タイムゾーン（IANA）。未設定は null */
+  startDate: text('start_date'),
+  endDate: text('end_date'),
+  timezone: text('timezone'),
 })
 
 export const members = sqliteTable('members', {
@@ -68,7 +72,58 @@ export const kotDraws = sqliteTable('kot_draws', {
   expenseId: text('expense_id').notNull().unique(),
   effectId: text('effect_id').notNull(),
   createdAt: text('created_at').notNull(),
+  /** コットのひとこと（定義済みメッセージID）と、出会った場所（エリアID）。古い抽選は null */
+  messageId: text('message_id'),
+  areaId: text('area_id'),
 })
+
+export const pushDevices = sqliteTable(
+  'push_devices',
+  {
+    id: text('id').primaryKey(),
+    tripId: text('trip_id').notNull(),
+    ownerMemberId: text('owner_member_id').notNull(),
+    prefs: text('prefs').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+    lastSeenAt: text('last_seen_at').notNull(),
+  },
+  (t) => [index('push_devices_trip_idx').on(t.tripId)],
+)
+
+export const pushSubscriptions = sqliteTable(
+  'push_subscriptions',
+  {
+    endpoint: text('endpoint').primaryKey(),
+    deviceId: text('device_id').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: text('created_at').notNull(),
+    failureCount: integer('failure_count').notNull().default(0),
+    lastSuccessAt: text('last_success_at'),
+    lastFailureAt: text('last_failure_at'),
+  },
+  (t) => [index('push_subscriptions_device_idx').on(t.deviceId)],
+)
+
+export const notifications = sqliteTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    tripId: text('trip_id').notNull(),
+    recipientMemberId: text('recipient_member_id').notNull(),
+    actorMemberId: text('actor_member_id'),
+    kind: text('kind', { enum: ['expense_added', 'expense_updated', 'expense_deleted', 'settlement_complete'] }).notNull(),
+    expenseId: text('expense_id'),
+    eventKey: text('event_key').notNull().unique(),
+    title: text('title').notNull(),
+    amountLine: text('amount_line'),
+    body: text('body').notNull().default(''),
+    reactionId: text('reaction_id'),
+    createdAt: text('created_at').notNull(),
+    readAt: text('read_at'),
+  },
+  (t) => [index('notifications_recipient_idx').on(t.recipientMemberId, t.createdAt)],
+)
 
 export const rateSettings = sqliteTable(
   'exchange_rate_settings',

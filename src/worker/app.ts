@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { Hono, type Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
@@ -28,15 +28,48 @@ import {
 } from '../shared/schemas'
 import { COMMON_AREA_FLAG, COMMON_AREA_NAME, nameKey, pickCategoryColor } from '../shared/classification'
 import { conditionTags, isKotId, pickKot, type KotCollection, type KotDraw } from '../shared/kot'
-import type { Area, AppState, Category, Exchange, Expense, PayMethod, Tag } from '../shared/types'
+import {
+  deviceInputSchema,
+  notificationReadSchema,
+  parsePushPrefs,
+  pushTestInputSchema,
+  subscribeInputSchema,
+  unsubscribeInputSchema,
+  type NotificationItem,
+  type NotificationList,
+  type PushConfig,
+  type PushDevice,
+} from '../shared/push'
+import { reactionText, type Reaction } from '../shared/reactions'
+import type { Area, AppState, Category, Expense, PayMethod, Tag } from '../shared/types'
 import { checkPasscode, SESSION_MAX_AGE_SEC, signSession, verifySession } from './auth'
 import * as t from './db/schema'
+import {
+  actorOf,
+  chooseReaction,
+  isNotifiableChange,
+  loadSnapshot,
+  localParts,
+  notifyExpenseEvent,
+  notifySettlementIfCompleted,
+  remainingBefore,
+  sendTestPush,
+  vapidFrom,
+  type NotifyDeps,
+  type PushEnv,
+  type TripLite,
+} from './notify'
+import { rowToExchange, rowToExpense } from './rows'
+import { b64urlDecode, isAllowedPushEndpoint } from './webpush'
 
-export interface Env {
+export interface Env extends PushEnv {
   DB: D1Database
   PASSCODE: string
   SESSION_SECRET: string
 }
+
+/** POST /api/expenses の kot（ひとこと付き） */
+type KotDrawOut = KotDraw & { message?: { id: string; text: string } }
 
 type AppContext = Context<{ Bindings: Env }>
 
@@ -113,43 +146,6 @@ async function tagIdMap(db: DrizzleD1Database, tripId: string): Promise<Map<stri
   return m
 }
 
-function rowToExpense(r: typeof t.expenses.$inferSelect, tagIds: string[] = []): Expense {
-  return {
-    id: r.id,
-    payerId: r.payerId,
-    date: r.date,
-    title: r.title,
-    method: r.method,
-    walletId: r.walletId,
-    currency: r.currency,
-    amount: r.amount,
-    confirmedJpy: r.confirmedJpy,
-    shares: JSON.parse(r.shares) as Record<string, number>,
-    areaId: r.areaId,
-    categoryId: r.categoryId,
-    tagIds,
-    version: r.version,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-  }
-}
-
-function rowToExchange(r: typeof t.exchanges.$inferSelect): Exchange {
-  return {
-    id: r.id,
-    ownerId: r.ownerId,
-    date: r.date,
-    jpyPaid: r.jpyPaid,
-    foreignAmount: r.foreignAmount,
-    currency: r.currency,
-    sourceWalletId: r.sourceWalletId,
-    memo: r.memo,
-    version: r.version,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-  }
-}
-
 /**
  * 新しい支出に対するコットの抽選と保存。
  * - 抽選するのは「このリクエストで支出が新規に作られたとき」だけ（再送・既存支出への遡及抽選はしない）
@@ -163,28 +159,58 @@ async function drawKot(
   method: PayMethod,
   localHour: number | undefined,
   rng: () => number,
-): Promise<KotDraw | undefined> {
-  const existing = async (): Promise<KotDraw | undefined> => {
+  extra: { message: Reaction | null; areaId: string | null; localDate?: string },
+): Promise<KotDrawOut | undefined> {
+  const existing = async (): Promise<KotDrawOut | undefined> => {
     const row = (await db.select().from(t.kotDraws).where(eq(t.kotDraws.expenseId, expenseId)))[0]
-    return row && isKotId(row.effectId) ? { effectId: row.effectId, fresh: false, firstTime: false } : undefined
+    if (!row || !isKotId(row.effectId)) return undefined
+    const text = row.messageId ? reactionText(row.messageId) : null
+    return { effectId: row.effectId, fresh: false, firstTime: false, ...(row.messageId && text ? { message: { id: row.messageId, text } } : {}) }
   }
   if (!created) return existing()
 
   const recentRows = await db.select({ effectId: t.kotDraws.effectId }).from(t.kotDraws).orderBy(desc(t.kotDraws.seq)).limit(3)
   const recent = recentRows.map((r) => r.effectId).reverse() // 古い順
-  const effect = pickKot(recent, conditionTags(method, localHour), rng)
+  const effect = pickKot(recent, conditionTags(method, localHour, extra.localDate), rng)
   const ins = await db
     .insert(t.kotDraws)
-    .values({ expenseId, effectId: effect.id, createdAt: new Date().toISOString() })
+    .values({
+      expenseId,
+      effectId: effect.id,
+      createdAt: new Date().toISOString(),
+      messageId: extra.message?.id ?? null,
+      areaId: extra.areaId,
+    })
     .onConflictDoNothing()
     .returning({ seq: t.kotDraws.seq })
   if (ins.length === 0) return existing()
   const first = (await db.select({ seq: sql<number>`min(${t.kotDraws.seq})` }).from(t.kotDraws).where(eq(t.kotDraws.effectId, effect.id)))[0]
-  return { effectId: effect.id, fresh: true, firstTime: Number(first?.seq) === ins[0].seq }
+  return {
+    effectId: effect.id,
+    fresh: true,
+    firstTime: Number(first?.seq) === ins[0].seq,
+    ...(extra.message ? { message: { id: extra.message.id, text: extra.message.text } } : {}),
+  }
 }
 
-export function createApp(opts: { rng?: () => number } = {}) {
+export function createApp(opts: { rng?: () => number; push?: NotifyDeps } = {}) {
   const rng = opts.rng ?? Math.random
+  const notifyDeps: NotifyDeps = opts.push ?? {}
+
+  /** 通知はレスポンスの後で実行（waitUntil）。実行環境が無い（テスト等）ときはその場で待つ。失敗しても登録は成功のまま */
+  async function defer(c: AppContext, job: () => Promise<unknown>): Promise<void> {
+    const p = job().catch(() => undefined)
+    try {
+      c.executionCtx.waitUntil(p)
+    } catch {
+      await p
+    }
+  }
+  const tripLite = (trip: { id: string; timezone: string | null }): TripLite => ({ id: trip.id, timezone: trip.timezone })
+  const deviceHeader = (c: AppContext): string | undefined => {
+    const v = c.req.header('x-device-id')
+    return v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined
+  }
   const app = new Hono<{ Bindings: Env }>()
 
   app.onError((err, c) => {
@@ -267,7 +293,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
       tagIdMap(db, trip.id),
     ])
     const state: AppState = {
-      trip: { id: trip.id, name: trip.name },
+      trip: { id: trip.id, name: trip.name, startDate: trip.startDate, endDate: trip.endDate, timezone: trip.timezone },
       members: members.map((m) => ({ id: m.id, name: m.name, sortOrder: m.sortOrder })),
       wallets: walletRows.map((w) => ({ id: w.id, name: w.name, sortOrder: w.sortOrder })),
       expenses: ex.map((r) => rowToExpense(r, tagMap.get(r.id))),
@@ -479,14 +505,32 @@ export function createApp(opts: { rng?: () => number } = {}) {
     const row = (await db.select().from(t.expenses).where(and(eq(t.expenses.id, v.id), eq(t.expenses.tripId, trip.id))))[0]
     if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
     // 演出（コット）は付加機能。失敗しても支出の保存結果はそのまま 201 で返し、再送や失敗表示を起こさない
-    let kot: KotDraw | undefined
+    const created = inserted.length > 0
+    let message: Reaction | null = null
+    if (created) {
+      // ひとこと（抽選結果としてサーバーで一度だけ確定し、kot_draws に保存。登録者にも受信者にも同じものを使う）
+      try {
+        message = await chooseReaction(db, notifyDeps, tripLite(trip), rowToExpense(row), await loadSnapshot(db, trip.id))
+      } catch (e) {
+        console.error('reaction pick failed:', e instanceof Error ? e.name : 'unknown')
+      }
+    }
+    let kot: KotDrawOut | undefined
     try {
-      kot = await drawKot(db, v.id, inserted.length > 0, v.method, input.localHour, rng)
+      kot = await drawKot(db, v.id, created, v.method, input.localHour, rng, { message, areaId: row.areaId, localDate: localParts((notifyDeps.now ?? (() => new Date()))(), trip.timezone ?? null).date })
     } catch (e) {
       console.error('kot draw failed:', e instanceof Error ? e.message : 'unknown')
     }
     const tagIds = (await tagIdMap(db, trip.id)).get(row.id)
-    return c.json({ ...rowToExpense(row, tagIds), ...(kot ? { kot } : {}) }, 201)
+    const created201 = rowToExpense(row, tagIds)
+    if (created) {
+      const devId = deviceHeader(c)
+      const messageId = kot?.message?.id ?? null
+      await defer(c, async () =>
+        notifyExpenseEvent(db, c.env, notifyDeps, { kind: 'expense_added', trip: tripLite(trip), expense: created201, actor: await actorOf(db, trip.id, devId), messageId }),
+      )
+    }
+    return c.json({ ...created201, ...(kot ? { kot } : {}) }, 201)
   })
 
   app.put('/api/expenses/:id', async (c) => {
@@ -513,6 +557,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
       throw new ApiError(422, 'RECONFIRM_REQUIRED', '金額・通貨・支払者・支払い方法を変更したため、確定日本円金額を再入力するか空欄にしてください')
     }
     const now = new Date().toISOString()
+    const remainBefore = await remainingBefore(db, trip.id)
     const r = await db
       .update(t.expenses)
       .set({
@@ -535,7 +580,18 @@ export function createApp(opts: { rng?: () => number } = {}) {
       .returning()
     if (r.length === 0) throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     if (cls.tagIds !== undefined) await replaceTags(db, id, cls.tagIds, now, true)
-    return c.json(rowToExpense(r[0], cls.tagIds ?? tagMapNow.get(id)))
+    const updated = rowToExpense(r[0], cls.tagIds ?? tagMapNow.get(id))
+    const devId = deviceHeader(c)
+    const memberIds = members.map((m) => m.id)
+    const changed = isNotifiableChange(rowToExpense(cur), updated, memberIds)
+    await defer(c, async () => {
+      const actor = await actorOf(db, trip.id, devId)
+      if (changed) await notifyExpenseEvent(db, c.env, notifyDeps, { kind: 'expense_updated', trip: tripLite(trip), expense: updated, actor })
+      await notifySettlementIfCompleted(db, c.env, notifyDeps, {
+        trip: tripLite(trip), actor, before: remainBefore, source: 'expense', entityId: id, version: updated.version, expenseId: id,
+      })
+    })
+    return c.json(updated)
   })
 
   /** 確定日本円金額だけを更新（未確定一覧からの連続入力用）。null で取り消し。 */
@@ -551,12 +607,19 @@ export function createApp(opts: { rng?: () => number } = {}) {
     if (cur.version !== input.expectedVersion) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
+    const remainBefore = await remainingBefore(db, trip.id)
     const r = await db
       .update(t.expenses)
       .set({ confirmedJpy: input.confirmedJpy, version: cur.version + 1, updatedAt: new Date().toISOString() })
       .where(and(eq(t.expenses.id, id), eq(t.expenses.version, cur.version)))
       .returning()
     if (r.length === 0) throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
+    const devId = deviceHeader(c)
+    await defer(c, async () =>
+      notifySettlementIfCompleted(db, c.env, notifyDeps, {
+        trip: tripLite(trip), actor: await actorOf(db, trip.id, devId), before: remainBefore, source: 'confirm', entityId: id, version: r[0].version, expenseId: id,
+      }),
+    )
     return c.json(rowToExpense(r[0], (await tagIdMap(db, trip.id)).get(id)))
   })
 
@@ -570,7 +633,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
       if (!Number.isInteger(n)) throw new ApiError(400, 'VALIDATION', 'バージョンが不正です')
       cond.push(eq(t.expenses.version, n))
     }
-    const r = await db.delete(t.expenses).where(and(...cond)).returning({ id: t.expenses.id })
+    const r = await db.delete(t.expenses).where(and(...cond)).returning()
     if (r.length === 0) {
       const exists = (await db.select({ id: t.expenses.id }).from(t.expenses).where(eq(t.expenses.id, id)))[0]
       // 既に削除済みなら成功扱い（再試行の冪等性）
@@ -578,6 +641,11 @@ export function createApp(opts: { rng?: () => number } = {}) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
     await db.delete(t.expenseTags).where(eq(t.expenseTags.expenseId, id))
+    const gone = rowToExpense(r[0])
+    const devId = deviceHeader(c)
+    await defer(c, async () =>
+      notifyExpenseEvent(db, c.env, notifyDeps, { kind: 'expense_deleted', trip: tripLite(trip), expense: gone, actor: await actorOf(db, trip.id, devId) }),
+    )
     return c.json({ ok: true })
   })
 
@@ -589,7 +657,8 @@ export function createApp(opts: { rng?: () => number } = {}) {
     if (!members.some((m) => m.id === input.ownerId)) throw new ApiError(400, 'VALIDATION', '所有者が不正です')
     if (input.sourceWalletId) await assertWalletInTrip(c, trip.id, input.sourceWalletId)
     const now = new Date().toISOString()
-    await db
+    const remainBefore = await remainingBefore(db, trip.id)
+    const insertedX = await db
       .insert(t.exchanges)
       .values({
         id: input.id,
@@ -606,8 +675,17 @@ export function createApp(opts: { rng?: () => number } = {}) {
         updatedAt: now,
       })
       .onConflictDoNothing()
+      .returning({ id: t.exchanges.id })
     const row = (await db.select().from(t.exchanges).where(and(eq(t.exchanges.id, input.id), eq(t.exchanges.tripId, trip.id))))[0]
     if (!row) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    if (insertedX.length > 0) {
+      const devId = deviceHeader(c)
+      await defer(c, async () =>
+        notifySettlementIfCompleted(db, c.env, notifyDeps, {
+          trip: tripLite(trip), actor: await actorOf(db, trip.id, devId), before: remainBefore, source: 'exchange', entityId: row.id, version: row.version,
+        }),
+      )
+    }
     return c.json(rowToExchange(row), 201)
   })
 
@@ -624,6 +702,7 @@ export function createApp(opts: { rng?: () => number } = {}) {
     if (cur.version !== input.expectedVersion) {
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
+    const remainBefore = await remainingBefore(db, trip.id)
     const r = await db
       .update(t.exchanges)
       .set({
@@ -640,6 +719,12 @@ export function createApp(opts: { rng?: () => number } = {}) {
       .where(and(eq(t.exchanges.id, id), eq(t.exchanges.version, cur.version)))
       .returning()
     if (r.length === 0) throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
+    const devId = deviceHeader(c)
+    await defer(c, async () =>
+      notifySettlementIfCompleted(db, c.env, notifyDeps, {
+        trip: tripLite(trip), actor: await actorOf(db, trip.id, devId), before: remainBefore, source: 'exchange', entityId: id, version: r[0].version,
+      }),
+    )
     return c.json(rowToExchange(r[0]))
   })
 
@@ -653,12 +738,19 @@ export function createApp(opts: { rng?: () => number } = {}) {
       if (!Number.isInteger(n)) throw new ApiError(400, 'VALIDATION', 'バージョンが不正です')
       cond.push(eq(t.exchanges.version, n))
     }
-    const r = await db.delete(t.exchanges).where(and(...cond)).returning({ id: t.exchanges.id })
+    const remainBefore = await remainingBefore(db, trip.id)
+    const r = await db.delete(t.exchanges).where(and(...cond)).returning()
     if (r.length === 0) {
       const exists = (await db.select({ id: t.exchanges.id }).from(t.exchanges).where(eq(t.exchanges.id, id)))[0]
       if (!exists) return c.json({ ok: true })
       throw new ApiError(409, 'CONFLICT', '他の端末で更新されています。最新の内容を読み込んでください')
     }
+    const devId = deviceHeader(c)
+    await defer(c, async () =>
+      notifySettlementIfCompleted(db, c.env, notifyDeps, {
+        trip: tripLite(trip), actor: await actorOf(db, trip.id, devId), before: remainBefore, source: 'exchange-delete', entityId: id, version: r[0].version,
+      }),
+    )
     return c.json({ ok: true })
   })
 
@@ -980,6 +1072,157 @@ export function createApp(opts: { rng?: () => number } = {}) {
       for (const r of rows) out.push(rowToExpense(r, tagMap.get(r.id)))
     }
     return c.json({ expenses: out })
+  })
+
+  // ---- Web Push・通知履歴 ----
+
+  const deviceView = async (db: DrizzleD1Database, d: typeof t.pushDevices.$inferSelect): Promise<PushDevice> => {
+    const n = await db.select({ n: sql<number>`count(*)` }).from(t.pushSubscriptions).where(eq(t.pushSubscriptions.deviceId, d.id))
+    return { deviceId: d.id, ownerMemberId: d.ownerMemberId, prefs: parsePushPrefs(d.prefs), subscribed: Number(n[0]?.n ?? 0) > 0 }
+  }
+
+  app.get('/api/push/config', (c) => {
+    const publicKey = c.env.VAPID_PUBLIC_KEY ?? ''
+    return c.json({ publicKey, configured: vapidFrom(c.env) !== null } satisfies PushConfig)
+  })
+
+  app.put('/api/push/device', async (c) => {
+    const input = await parse(c, deviceInputSchema)
+    const { db, trip, members } = await loadTrip(c)
+    if (!members.some((m) => m.id === input.ownerMemberId)) throw new ApiError(400, 'VALIDATION', '所有者が不正です')
+    const cur = (await db.select().from(t.pushDevices).where(eq(t.pushDevices.id, input.deviceId)))[0]
+    if (cur && cur.tripId !== trip.id) throw new ApiError(409, 'ID_CONFLICT', 'IDが重複しています')
+    const now = new Date().toISOString()
+    const prefs = JSON.stringify({ ...parsePushPrefs(cur?.prefs), ...(input.prefs ?? {}) })
+    const rows = await db
+      .insert(t.pushDevices)
+      .values({ id: input.deviceId, tripId: trip.id, ownerMemberId: input.ownerMemberId, prefs, createdAt: now, lastSeenAt: now })
+      .onConflictDoUpdate({ target: t.pushDevices.id, set: { ownerMemberId: input.ownerMemberId, prefs, lastSeenAt: now } })
+      .returning()
+    return c.json(await deviceView(db, rows[0]))
+  })
+
+  app.get('/api/push/device/:id', async (c) => {
+    const { db, trip } = await loadTrip(c)
+    const d = (await db.select().from(t.pushDevices).where(and(eq(t.pushDevices.id, c.req.param('id')), eq(t.pushDevices.tripId, trip.id))))[0]
+    if (!d) throw new ApiError(404, 'NOT_FOUND', '端末が登録されていません')
+    return c.json(await deviceView(db, d))
+  })
+
+  app.post('/api/push/subscribe', async (c) => {
+    const input = await parse(c, subscribeInputSchema)
+    const { endpoint, keys } = input.subscription
+    if (!isAllowedPushEndpoint(endpoint)) throw new ApiError(400, 'VALIDATION', '通知の宛先が不正です')
+    try {
+      const pub = b64urlDecode(keys.p256dh)
+      if (pub.length !== 65 || pub[0] !== 4 || b64urlDecode(keys.auth).length !== 16) throw new Error('len')
+    } catch {
+      throw new ApiError(400, 'VALIDATION', '購読の鍵が不正です')
+    }
+    const { db, trip } = await loadTrip(c)
+    const d = (await db.select().from(t.pushDevices).where(and(eq(t.pushDevices.id, input.deviceId), eq(t.pushDevices.tripId, trip.id))))[0]
+    if (!d) throw new ApiError(404, 'NOT_FOUND', '端末が登録されていません')
+    const now = new Date().toISOString()
+    // 端末ごとに購読は 1 つ（ブラウザの再購読で endpoint が変わっても古いものを残さない）
+    await db.batch([
+      db.delete(t.pushSubscriptions).where(and(eq(t.pushSubscriptions.deviceId, d.id), sql`${t.pushSubscriptions.endpoint} <> ${endpoint}`)),
+      db
+        .insert(t.pushSubscriptions)
+        .values({ endpoint, deviceId: d.id, p256dh: keys.p256dh, auth: keys.auth, createdAt: now })
+        .onConflictDoUpdate({ target: t.pushSubscriptions.endpoint, set: { deviceId: d.id, p256dh: keys.p256dh, auth: keys.auth, failureCount: 0 } }),
+      db.update(t.pushDevices).set({ lastSeenAt: now }).where(eq(t.pushDevices.id, d.id)),
+    ])
+    return c.json({ ok: true, subscribed: true })
+  })
+
+  app.delete('/api/push/subscribe', async (c) => {
+    const { endpoint } = await parse(c, unsubscribeInputSchema)
+    await drizzle(c.env.DB).delete(t.pushSubscriptions).where(eq(t.pushSubscriptions.endpoint, endpoint))
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/push/test', async (c) => {
+    const { deviceId } = await parse(c, pushTestInputSchema)
+    const { db, trip } = await loadTrip(c)
+    const d = (await db.select().from(t.pushDevices).where(and(eq(t.pushDevices.id, deviceId), eq(t.pushDevices.tripId, trip.id))))[0]
+    if (!d) throw new ApiError(404, 'NOT_FOUND', '端末が登録されていません')
+    if (!vapidFrom(c.env)) throw new ApiError(409, 'NOT_CONFIGURED', 'サーバーの通知設定が未完了です')
+    const results = await sendTestPush(db, c.env, notifyDeps, tripLite(trip), d)
+    if (results.length === 0) throw new ApiError(409, 'NO_SUBSCRIPTION', 'この端末は通知が有効になっていません')
+    return c.json({ ok: results.some((r) => r === 'ok'), results })
+  })
+
+  /** 通知の対象メンバー: 明示された memberId が優先、なければ x-device-id の端末の所有者 */
+  async function resolveMember(c: AppContext, explicit: string | undefined, memberIds: string[], db: DrizzleD1Database, tripId: string): Promise<string> {
+    if (explicit !== undefined) {
+      if (!memberIds.includes(explicit)) throw new ApiError(400, 'VALIDATION', 'メンバーが不正です')
+      return explicit
+    }
+    const owner = await actorOf(db, tripId, deviceHeader(c))
+    if (!owner) throw new ApiError(400, 'NO_MEMBER', '端末が未登録です。memberId を指定してください')
+    return owner
+  }
+
+  const unreadOf = async (db: DrizzleD1Database, memberId: string) =>
+    Number(
+      (await db.select({ n: sql<number>`count(*)` }).from(t.notifications).where(and(eq(t.notifications.recipientMemberId, memberId), isNull(t.notifications.readAt))))[0]?.n ?? 0,
+    )
+
+  app.get('/api/notifications', async (c) => {
+    const { db, trip, members } = await loadTrip(c)
+    const memberId = await resolveMember(c, c.req.query('memberId'), members.map((m) => m.id), db, trip.id)
+    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 30) || 30))
+    const conds = [eq(t.notifications.recipientMemberId, memberId)]
+    const cursor = c.req.query('cursor')
+    if (cursor) {
+      const i = cursor.indexOf('|')
+      if (i <= 0) throw new ApiError(400, 'VALIDATION', 'cursor が不正です')
+      const at = cursor.slice(0, i)
+      const cid = cursor.slice(i + 1)
+      conds.push(or(lt(t.notifications.createdAt, at), and(eq(t.notifications.createdAt, at), lt(t.notifications.id, cid)))!)
+    }
+    const rows = await db
+      .select({ n: t.notifications, effectId: t.kotDraws.effectId })
+      .from(t.notifications)
+      .leftJoin(t.kotDraws, eq(t.kotDraws.expenseId, t.notifications.expenseId))
+      .where(and(...conds))
+      .orderBy(desc(t.notifications.createdAt), desc(t.notifications.id))
+      .limit(limit + 1)
+    const page = rows.slice(0, limit)
+    const items: NotificationItem[] = page.map(({ n, effectId }) => ({
+      id: n.id,
+      kind: n.kind,
+      expenseId: n.expenseId,
+      actorMemberId: n.actorMemberId,
+      title: n.title,
+      body: n.body,
+      amountLine: n.amountLine,
+      reactionId: n.reactionId,
+      reactionText: n.reactionId ? reactionText(n.reactionId) : null,
+      kotEffectId: effectId && isKotId(effectId) ? effectId : null,
+      createdAt: n.createdAt,
+      readAt: n.readAt,
+      url: n.kind === 'expense_added' || n.kind === 'expense_updated' ? `/#/expense/${n.expenseId}` : '/#/',
+    }))
+    const last = page[page.length - 1]?.n
+    const body: NotificationList = {
+      memberId,
+      items,
+      unread: await unreadOf(db, memberId),
+      nextCursor: rows.length > limit && last ? `${last.createdAt}|${last.id}` : null,
+    }
+    return c.json(body)
+  })
+
+  app.post('/api/notifications/read', async (c) => {
+    const input = await parse(c, notificationReadSchema)
+    const { db, trip, members } = await loadTrip(c)
+    const memberId = await resolveMember(c, input.memberId, members.map((m) => m.id), db, trip.id)
+    const now = new Date().toISOString()
+    const base = [eq(t.notifications.recipientMemberId, memberId), isNull(t.notifications.readAt)]
+    if (input.all) await db.update(t.notifications).set({ readAt: now }).where(and(...base))
+    else for (const part of chunk(input.ids ?? [])) await db.update(t.notifications).set({ readAt: now }).where(and(...base, inArray(t.notifications.id, part)))
+    return c.json({ ok: true, unread: await unreadOf(db, memberId) })
   })
 
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404))

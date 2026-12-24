@@ -3,6 +3,7 @@ import { Route, Router, Switch, useLocation } from 'wouter'
 import { useHashLocation } from 'wouter/use-hash-location'
 import { ErrorBox, Spinner } from '@/components/common'
 import { BottomNav } from '@/components/Nav'
+import { PushBootstrap } from '@/components/PushBootstrap'
 import { ToastHost } from '@/components/Toast'
 import { noteLocation } from '@/lib/navOrigin'
 import { useStore } from '@/lib/store'
@@ -14,6 +15,7 @@ import { LoginPage, ViewerPicker } from '@/pages/Gate'
 import { HomePage } from '@/pages/Home'
 import { KotPage } from '@/pages/Kot'
 import { ManagePage } from '@/pages/Manage'
+import { NotificationsPage } from '@/pages/Notifications'
 import { PendingPage } from '@/pages/Pending'
 import { ReportPage } from '@/pages/Report'
 import { SettingsPage } from '@/pages/Settings'
@@ -37,6 +39,7 @@ export function App() {
     <Router hook={useHashLocation}>
       <ScrollManager />
       <ToastHost />
+      <PushBootstrap />
       <Switch>
         <Route path="/expense/new">
           <ExpenseFormPage />
@@ -46,6 +49,7 @@ export function App() {
         <Route path="/classify" component={ClassifyPage} />
         <Route path="/kot" component={KotPage} />
         <Route path="/manage" component={ManagePage} />
+        <Route path="/notifications" component={NotificationsPage} />
         <Route>
           <Shell pendingCount={pendingCount} />
         </Route>

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'wouter'
 import { parseRateMicro, rateMicroToInput, type ForeignCurrency } from '@shared/money'
 import { ErrorBox, PageHeader, Segmented } from '@/components/common'
+import { PushSettingsBody } from '@/components/PushSettings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, ApiError } from '@/lib/api'
@@ -220,6 +221,10 @@ export function SettingsPage() {
           <div className="p-3">
             <Segmented value={viewerId} options={members.map((m) => ({ value: m.id, label: m.name }))} onChange={setViewer} />
           </div>
+        </Section>
+
+        <Section title="通知" helper="ふたりの支出の追加・変更をお知らせします。設定はこの端末だけです。">
+          <PushSettingsBody />
         </Section>
 
         <KotSection />

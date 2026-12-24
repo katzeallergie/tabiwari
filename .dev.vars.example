@@ -1,2 +1,3 @@
 PASSCODE=ここに共有パスコード（16文字以上のランダム文字列）
 SESSION_SECRET=ここにセッション署名用の秘密鍵（32文字以上のランダム文字列）
+VAPID_PRIVATE_KEY=ここに pnpm vapid:generate で出した秘密鍵（ローカル検証用。コミット禁止）

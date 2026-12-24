@@ -1,340 +1,17 @@
 /**
- * コットの演出の振り付け（純粋なデータ）。DOM にも React にも触れず、描画側（KotStage）が WAAPI に変換する。
- *
- * 座標系（stage 座標）: 原点は切符の左上。x は猫のコマ（正方形）の左端、y は 0 が「切符の上辺に立つ位置」で、負が上。
- * 猫は 3 層（x・y・s）に分けて動かす。x=横移動と不透明度、y=縦移動、s=つぶれ・回転。層ごとにイージングを変えられるので、
- * 放物線（横は等速・縦は減速→加速）やスカッシュ＆ストレッチが素直に書ける。
+ * コットの演出の振り付け（純粋なデータ）。部品・型・キーフレーム変換は kotChoreoKit.ts、新しい演出は kotChoreoFx.ts にある。
  */
 import { SPRITE_FRAMES, kotById, type KotSprite } from '@shared/kot'
-
-/** WAAPI の Keyframe（DOM の型に依存しないよう、ここで定義する） */
-type Keyframe = { offset?: number; easing?: string; [property: string]: string | number | null | undefined }
-
-/** n コマ横並びのスプライトの background-position。KotSprite.tsx の framePosition と同じ式 */
-function framePosition(sprite: KotSprite, frame: number): string {
-  const n = SPRITE_FRAMES[sprite]
-  const f = Math.max(0, Math.min(n - 1, Math.round(frame)))
-  return n > 1 ? `${(f / (n - 1)) * 100}% 0` : '0 0'
-}
-
-export const STAGE_SIZE = 80
-export const STUB_W = 84
-/** 切符が出きってから演出を始めるまでの間 */
-export const START_DELAY = 100
-/** 演出全体（開始待ち込み）の上限 */
-export const MAX_TOTAL = 2000
-/** 粒子が演出本体より後ろに伸びてよい量 */
-export const PARTICLE_TAIL = 250
-/** 各スプライトで、絵のいちばん下の行（256px のコット内）。足が切符の縁にぴったり乗るよう、余白ぶん下げるのに使う */
-const SPRITE_BOTTOM: Record<KotSprite, number> = {
-  run: 241, walk: 235, idle: 252, peek: 252, jump: 252, sleep: 251, box: 243,
-  receipt: 244, punch: 222, belly: 223, crown: 203, coin: 212, surf: 213, stretch: 201,
-}
-/** コマの下端から絵の足元までの余白（px）。コマをこの分だけ下げると、足が y=0（切符の縁）に乗る */
-export function feetOf(sprite: KotSprite, size: number): number {
-  return Math.max(0, ((256 - SPRITE_BOTTOM[sprite]) / 256) * size - 1)
-}
-/** 切符の縁から上へ、猫を「縁の後ろ」で切り抜く領域の高さ */
-export const RISE_PAD = 34
-
-export interface Ctx {
-  /** 切符の幅 */
-  width: number
-  size: number
-  stub: number
-}
-
-export interface Key<V> {
-  t: number
-  v: V
-  /** この key から次の key までのイージング */
-  e?: string
-}
-export interface XV {
-  x?: number
-  o?: number
-}
-export interface YV {
-  y?: number
-}
-export interface SV {
-  sx?: number
-  sy?: number
-  r?: number
-}
-
-export type Layer = 'air' | 'rise' | 'stub'
-
-export interface Rest {
-  x: number
-  frame: number
-  sx?: number
-  sy?: number
-}
-
-export interface ActorSpec {
-  sprite: KotSprite
-  layer: Layer
-  x: Key<XV>[]
-  y: Key<YV>[]
-  s: Key<SV>[]
-  /** [開始 ms, コマ番号]。最初は 0ms */
-  frames: [number, number][]
-  origin: string
-  /** 動き軽減のときの静止ポーズ。null なら出さない（行進の 2 匹目以降） */
-  rest: Rest | null
-}
-
-export type ParticleKind = 'dust' | 'paw' | 'paper' | 'spark' | 'z' | 'drop' | 'confetti' | 'line' | 'moon' | 'glow'
-
-export interface ParticleSpec {
-  kind: ParticleKind
-  /** 中心の位置（stage 座標） */
-  x: number
-  y: number
-  t: number
-  dur: number
-  /** 速度 px/s と重力 px/s² */
-  vx?: number
-  vy?: number
-  g?: number
-  /** 回転の総量（度） */
-  rot?: number
-  s0?: number
-  s1?: number
-  size?: number
-  color?: string
-  /** 最大の不透明度 */
-  peak?: number
-  /** 0〜1。この割合を過ぎたら消えていく */
-  fadeAt?: number
-  /** 猫より手前に描く（既定: 土煙・光・スピード線は奥、それ以外は手前） */
-  front?: boolean
-}
-
-export interface Plan {
-  id: string
-  /** 演出の長さ（ms。開始待ちは含まない） */
-  total: number
-  sprite: KotSprite
-  actors: ActorSpec[]
-  particles: ParticleSpec[]
-}
-
-// ---------- イージング ----------
-const LIN = 'linear'
-const EO = 'cubic-bezier(.2,.75,.3,1)'
-const EI = 'cubic-bezier(.55,0,.9,.55)'
-const EIO = 'cubic-bezier(.45,0,.25,1)'
-const BACK = 'cubic-bezier(.34,1.56,.64,1)'
-const RUSH = 'cubic-bezier(.6,0,.9,.5)'
-
-const k = <V>(t: number, v: V, e?: string): Key<V> => ({ t, v, e })
-
-// ---------- キーフレーム変換 ----------
-function carry<V extends object>(keys: readonly Key<V>[], init: Required<V>): Key<Required<V>>[] {
-  let cur: Required<V> = { ...init }
-  return keys.map((key) => {
-    cur = { ...cur, ...key.v }
-    return { t: key.t, e: key.e, v: { ...cur } }
-  })
-}
-
-function pad<V>(keys: Key<V>[], total: number): Key<V>[] {
-  if (keys.length === 0) return keys
-  const out = [...keys]
-  if (out[0].t > 0) out.unshift({ t: 0, v: out[0].v })
-  const last = out[out.length - 1]
-  if (last.t < total) out.push({ t: total, v: last.v })
-  return out
-}
-
-function toFrames<V>(keys: Key<V>[], total: number, make: (v: V) => Keyframe): Keyframe[] {
-  const p = pad(keys, total)
-  return p.map((key, i) => ({
-    ...make(key.v),
-    offset: Math.min(1, Math.max(0, key.t / total)),
-    ...(key.e && i < p.length - 1 ? { easing: key.e } : {}),
-  }))
-}
-
-export function xKeyframes(keys: readonly Key<XV>[], total: number, homeX: number): Keyframe[] {
-  return toFrames(carry(keys, { x: homeX, o: 1 }), total, (v) => ({ transform: `translate3d(${r2(v.x)}px,0,0)`, opacity: v.o }))
-}
-export function yKeyframes(keys: readonly Key<YV>[], total: number): Keyframe[] {
-  return toFrames(carry(keys, { y: 0 }), total, (v) => ({ transform: `translate3d(0,${r2(v.y)}px,0)` }))
-}
-export function sKeyframes(keys: readonly Key<SV>[], total: number): Keyframe[] {
-  return toFrames(carry(keys, { sx: 1, sy: 1, r: 0 }), total, (v) => ({
-    transform: `rotate(${r2(v.r)}deg) scale(${r2(v.sx)},${r2(v.sy)})`,
-  }))
-}
-
-/** コマの切り替え。各区間は step-end で、指定時刻ちょうどに次のコマへ飛ぶ */
-export function frameKeyframes(sprite: KotSprite, frames: readonly [number, number][], total: number): Keyframe[] {
-  const sorted = [...frames].sort((a, b) => a[0] - b[0])
-  const keys: Key<number>[] = sorted.map(([t, f]) => ({ t, v: f, e: 'steps(1,end)' }))
-  return toFrames(keys, total, (f) => ({ backgroundPosition: framePosition(sprite, f) }))
-}
-
-export function particleKeyframes(p: ParticleSpec): Keyframe[] {
-  const size = p.size ?? 12
-  const peak = p.peak ?? 1
-  const fadeAt = p.fadeAt ?? 0.55
-  const g = p.g ?? 0
-  const n = 10
-  const out: Keyframe[] = []
-  for (let i = 0; i <= n; i++) {
-    const u = i / n
-    const sec = (u * p.dur) / 1000
-    const px = p.x + (p.vx ?? 0) * sec
-    const py = p.y + (p.vy ?? 0) * sec + 0.5 * g * sec * sec
-    const sc = (p.s0 ?? 1) + ((p.s1 ?? 1) - (p.s0 ?? 1)) * (1 - (1 - u) * (1 - u))
-    const o = u < 0.12 ? (u / 0.12) * peak : u > fadeAt ? peak * Math.max(0, 1 - (u - fadeAt) / (1 - fadeAt)) : peak
-    out.push({
-      offset: u,
-      transform: `translate3d(${r2(px - size / 2)}px,${r2(py - size / 2)}px,0) rotate(${r2((p.rot ?? 0) * u)}deg) scale(${r2(sc)})`,
-      opacity: r2(o),
-      easing: LIN,
-    })
-  }
-  return out
-}
-
-function r2(n: number): number {
-  return Math.round(n * 100) / 100
-}
-
-// ---------- 小物 ----------
-function rng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** コマの連続再生: count コマを step ms ごとに循環させる */
-function loop(count: number, step: number, t0: number, t1: number, first = 0): [number, number][] {
-  const out: [number, number][] = []
-  let i = 0
-  for (let t = t0; t < t1; t += step, i++) out.push([t, (first + i) % count])
-  return out
-}
-
-const COLOR = {
-  rail: '#0F5A4B',
-  ticket: '#F5C842',
-  gold: '#E3A912',
-  goldLight: '#FFE9A0',
-  white: '#FFFFFF',
-  ink: '#17201D',
-  kraft: '#D9B27C',
-  kraftLight: '#EBD3AA',
-  water: '#4FA7A0',
-  waterLight: '#A9D8D2',
-  warm: '#FFE7A0',
-  pad: '#E5948A',
-}
-
-interface B {
-  D: number
-  H: number
-  L: number
-  R: number
-  sz: number
-  w: number
-  stub: number
-}
-
-function mk(sprite: KotSprite, a: Partial<Omit<ActorSpec, 'sprite'>> & { frames: [number, number][] }, b: B, frame: number): ActorSpec {
-  return {
-    sprite,
-    layer: a.layer ?? 'air',
-    x: a.x ?? [],
-    y: a.y ?? [],
-    s: a.s ?? [],
-    frames: a.frames,
-    origin: a.origin ?? '50% 100%',
-    rest: a.rest === undefined ? { x: b.H, frame } : a.rest,
-  }
-}
-
-// 共通部品: ぽんと現れる（スカッシュ＆ストレッチ）
-const popX = (H: number, t0 = 0): Key<XV>[] => [k(t0, { x: H, o: 0 }, LIN), k(t0 + 70, { x: H, o: 1 })]
-const popY = (t0 = 0): Key<YV>[] => [k(t0, { y: 8 }, EO), k(t0 + 130, { y: -14 }, EI), k(t0 + 260, { y: 0 })]
-const popS = (t0 = 0): Key<SV>[] => [
-  k(t0, { sx: 0.5, sy: 0.5 }, EO),
-  k(t0 + 130, { sx: 0.9, sy: 1.15 }, EIO),
-  k(t0 + 260, { sx: 1.14, sy: 0.86 }, EO),
-  k(t0 + 360, { sx: 1, sy: 1 }, EIO),
-]
-
-function dust(x: number, t: number, dir: number, size = 14): ParticleSpec {
-  return { kind: 'dust', x, y: -4, t, dur: 420, vx: 26 * dir, vy: -16, s0: 0.5, s1: 1.4, size: size - 3, peak: 0.6, fadeAt: 0.35 }
-}
-
-const stars = (cx: number, cy: number, t: number, n: number, speed: number, colors: string[], seed: number, dur = 460): ParticleSpec[] => {
-  const r = rng(seed)
-  return Array.from({ length: n }, (_, i) => {
-    const a = (i / n) * Math.PI * 2 + r() * 0.5
-    const sp = speed * (0.7 + r() * 0.6)
-    return {
-      kind: 'spark' as const,
-      x: cx,
-      y: cy,
-      t: t + Math.round(r() * 40),
-      dur,
-      vx: Math.cos(a) * sp,
-      vy: Math.sin(a) * sp,
-      rot: (r() - 0.5) * 120,
-      s0: 0.4,
-      s1: 1,
-      size: 12 + Math.round(r() * 4),
-      color: colors[i % colors.length],
-      fadeAt: 0.4,
-    }
-  })
-}
-
-const confetti = (cx: number, cy: number, t: number, n: number, colors: string[], seed: number, spread = 1): ParticleSpec[] => {
-  const r = rng(seed)
-  return Array.from({ length: n }, (_, i) => {
-    const a = (-90 + (r() - 0.5) * 150 * spread) * (Math.PI / 180)
-    const sp = 200 + r() * 140
-    return {
-      kind: 'confetti' as const,
-      x: cx + (r() - 0.5) * 16,
-      y: cy,
-      t: t + Math.round(r() * 40),
-      dur: 820,
-      vx: Math.cos(a) * sp * 0.7 - 55,
-      vy: Math.sin(a) * sp,
-      g: 640,
-      rot: (r() - 0.5) * 900,
-      s0: 1,
-      s1: 0.9,
-      size: 6 + Math.round(r() * 3),
-      color: colors[i % colors.length],
-      fadeAt: 0.5,
-    }
-  })
-}
-
-const zs = (x: number, y: number, t0: number, n = 3, gap = 190, dur = 760): ParticleSpec[] =>
-  Array.from({ length: n }, (_, i) => ({ kind: 'z' as const, x: x + i * 5, y: y - i * 3, t: t0 + i * gap, dur, vx: 8, vy: -26, s0: 0.6, s1: 1.15 + i * 0.1, size: 18, peak: 0.85, fadeAt: 0.45 }))
-
-const pawPrint = (x: number, y: number, t: number, vx: number, vy: number, rot: number): ParticleSpec => ({
-  kind: 'paw', x, y, t, dur: 560, vx, vy, g: 140, rot, s0: 0.3, s1: 1, size: 18, color: COLOR.pad, fadeAt: 0.5,
-})
+import { NEW_BUILD } from './kotChoreoFx'
+import {
+  BACK, COLOR, EI, EIO, EO, LIN, RUSH, confetti, dust, k, loop, mk, pawPrint, popS, popX, popY, stars, zs,
+  type ActorSpec, type B, type Builder, type Ctx, type Key, type ParticleKind, type ParticleSpec, type Plan, type Rest, type YV,
+} from './kotChoreoKit'
+export * from './kotChoreoKit'
 
 // ---------- 24 種類の振り付け ----------
-type Builder = (b: B) => { actors: ActorSpec[]; particles: ParticleSpec[] }
-
 const BUILD: Record<string, Builder> = {
+  ...NEW_BUILD,
   // 全力ダッシュ: 左から右へ駆け抜ける。足元に土煙
   dash: (b) => {
     const { D, L, R, sz } = b
@@ -958,8 +635,11 @@ const BUILD: Record<string, Builder> = {
               k(970, { sx: 1.22, sy: 0.76, r: 0 }, EIO),
               k(1070, { sx: 0.96, sy: 1.06 }, EIO),
               k(1150, { sx: 1.08, sy: 0.92 }, EIO),
-              k(1250, { sx: 1, sy: 1 }),
-              k(D, { sx: 1, sy: 1 }),
+              k(1250, { sx: 1, sy: 1, r: 0 }, EIO),
+              k(1480, { sx: 1.02, sy: 1.03, r: -2.5 }, EIO),
+              k(1740, { sx: 1, sy: 1.02, r: 2 }, EIO),
+              k(1960, { sx: 1, sy: 1, r: 0 }),
+              k(D, { sx: 1, sy: 1, r: 0 }),
             ],
             frames: [[0, 0], [610, 1]],
             rest: { x: H, frame: 1 },
@@ -973,6 +653,8 @@ const BUILD: Record<string, Builder> = {
         dust(H + sz * 0.18, 970, -1, 16),
         dust(H + sz * 0.82, 970, 1, 16),
         { kind: 'spark', x: H + sz * 0.46 + 26, y: -sz * 0.8, t: 1250, dur: 480, s0: 0.3, s1: 1, size: 14, color: COLOR.gold, fadeAt: 0.4 },
+        { kind: 'spark', x: H + sz * 0.46 - 24, y: -sz * 0.86, t: 1480, dur: 480, s0: 0.3, s1: 1, size: 12, color: COLOR.gold, fadeAt: 0.4 },
+        { kind: 'spark', x: H + sz * 0.46 + 4, y: -sz * 1.0, t: 1700, dur: 480, s0: 0.3, s1: 1, size: 13, color: COLOR.goldLight, fadeAt: 0.4 },
       ],
     }
   },
@@ -1203,12 +885,12 @@ export function lastFrame(sprite: KotSprite): number {
 export function endTimes(plan: Plan): { actors: number; particles: number } {
   const lastT = (keys: Key<unknown>[]) => keys.reduce((m, key) => Math.max(m, key.t), 0)
   let actors = 0
-  for (const a of plan.actors) actors = Math.max(actors, lastT(a.x), lastT(a.y), lastT(a.s), ...a.frames.map((f) => f[0]))
+  for (const a of plan.actors) actors = Math.max(actors, lastT(a.x), lastT(a.y), lastT(a.s), ...a.frames.map((f) => f[0]), ...(a.props ?? []).map((p) => lastT(p.keys)))
   const particles = plan.particles.reduce((m, p) => Math.max(m, p.t + p.dur), 0)
   return { actors, particles }
 }
 
-const BACK_KINDS: ReadonlySet<ParticleKind> = new Set(['dust', 'glow', 'line'])
+const BACK_KINDS: ReadonlySet<ParticleKind> = new Set(['dust', 'glow', 'line', 'rays'])
 /** 猫より手前に描く粒子か */
 export function isFront(p: ParticleSpec): boolean {
   return p.front ?? !BACK_KINDS.has(p.kind)

@@ -9,6 +9,8 @@ import {
   isFront,
   particleKeyframes,
   planFor,
+  propKeyframes,
+  propRest,
   restPoses,
   sKeyframes,
   xKeyframes,
@@ -16,7 +18,9 @@ import {
   type ActorSpec,
   type ParticleSpec,
   type Plan,
+  type PropSpec,
 } from '@/lib/kotChoreo'
+import { PropArt } from './KotProps'
 import { spriteStyle } from './KotSprite'
 import '../kot.css'
 
@@ -82,6 +86,7 @@ export function KotStage({ effectId, reduced, onDone, size = STAGE_SIZE }: Props
         run(root.querySelector(`[data-y="${i}"]`), yKeyframes(a.y, plan.total))
         run(root.querySelector(`[data-s="${i}"]`), sKeyframes(a.s, plan.total))
         run(root.querySelector(`[data-f="${i}"]`), frameKeyframes(a.sprite, a.frames, plan.total))
+        a.props?.forEach((pr, j) => run(root.querySelector(`[data-a="${i}-${j}"]`), propKeyframes(pr.keys, plan.total, pr.kind)))
       })
       plan.particles.forEach((p, i) => {
         const el = root.querySelector(`[data-p="${i}"]`)
@@ -155,14 +160,36 @@ export function KotStage({ effectId, reduced, onDone, size = STAGE_SIZE }: Props
 }
 
 function Actor({ a, i, size }: { a: ActorSpec; i: number; size: number }) {
+  const props = a.props ?? []
   return (
     <div className="kot-x" data-x={i} style={{ width: size, height: size, top: -(size - feetOf(a.sprite, size)) }}>
       <div className="kot-y" data-y={i}>
         <div className="kot-s" data-s={i} style={{ transformOrigin: a.origin }}>
+          {props.map((pr, j) => (pr.behind ? <Prop key={j} pr={pr} id={`${i}-${j}`} a={a} size={size} /> : null))}
           <span className="kot-sprite" data-f={i} style={spriteStyle(a.sprite, a.frames[0]?.[1] ?? 0, size)} />
+          {props.map((pr, j) => (pr.behind ? null : <Prop key={j} pr={pr} id={`${i}-${j}`} a={a} size={size} />))}
         </div>
       </div>
     </div>
+  )
+}
+
+/** 小物。基準点（x, y）に 0 サイズの箱を置き、動き・回転・拡縮はその点を中心に行う。絵は箱から ax/ay の位置ぶんずらして置く */
+function Prop({ pr, id, a, size, rest }: { pr: PropSpec; id: string; a: ActorSpec; size: number; rest?: boolean }) {
+  const w = pr.w * size
+  const h = pr.h * size
+  const r = rest ? propRest(pr.keys) : null
+  const outer: CSSProperties = { left: pr.x * size, top: pr.y * size }
+  if (r) {
+    outer.transform = `translate3d(${r.x}px,${r.y}px,0) rotate(${r.r}deg) scale(${r.sx},${r.sy})`
+    outer.opacity = r.o
+  }
+  return (
+    <span className="kot-prop" data-a={rest ? undefined : id} style={outer}>
+      <span className="kot-prop-art" style={{ width: w, height: h, left: -(pr.ax ?? 0.5) * w, top: -(pr.ay ?? 0.5) * h }}>
+        <PropArt kind={pr.kind} sprite={a.sprite} frame={pr.frame ?? 0} />
+      </span>
+    </span>
   )
 }
 
@@ -177,7 +204,9 @@ function StaticPose({ plan, size }: { plan: Plan; size: number }) {
           .map(({ actor, rest }, i) => (
             <div key={i} className="kot-x" style={{ width: size, height: size, top: -(size - feetOf(actor.sprite, size)), transform: `translate3d(${rest.x}px,0,0)` }}>
               <div className="kot-s" style={{ transformOrigin: actor.origin }}>
+                {(actor.props ?? []).filter((pr) => pr.behind).map((pr, j) => <Prop key={j} pr={pr} id="" a={actor} size={size} rest />)}
                 <span className="kot-sprite" style={spriteStyle(actor.sprite, rest.frame, size)} />
+                {(actor.props ?? []).filter((pr) => !pr.behind).map((pr, j) => <Prop key={j} pr={pr} id="" a={actor} size={size} rest />)}
               </div>
             </div>
           ))}
@@ -189,7 +218,9 @@ function StaticPose({ plan, size }: { plan: Plan; size: number }) {
             .map(({ actor, rest }, i) => (
               <div key={i} className="kot-x" style={{ width: size, height: size, top: -(size - feetOf(actor.sprite, size)), transform: `translate3d(${rest.x}px,0,0)` }}>
                 <div className="kot-s" style={{ transformOrigin: actor.origin, transform: `scale(${rest.sx ?? 1},${rest.sy ?? 1})` }}>
+                  {(actor.props ?? []).filter((pr) => pr.behind).map((pr, j) => <Prop key={j} pr={pr} id="" a={actor} size={size} rest />)}
                   <span className="kot-sprite" style={spriteStyle(actor.sprite, rest.frame, size)} />
+                  {(actor.props ?? []).filter((pr) => !pr.behind).map((pr, j) => <Prop key={j} pr={pr} id="" a={actor} size={size} rest />)}
                 </div>
               </div>
             ))}
@@ -212,6 +243,7 @@ function Particle({ p, i }: { p: ParticleSpec; i: number }) {
     style.width = size
   }
   if (p.kind === 'z') style.fontSize = size
+  if (p.kind === 'ring') style.borderColor = p.color
   return (
     <span data-p={i} className={`kot-p kot-p-${p.kind}`} style={style}>
       {p.kind === 'paw' && (
@@ -234,6 +266,31 @@ function Particle({ p, i }: { p: ParticleSpec; i: number }) {
         </svg>
       )}
       {p.kind === 'z' && 'z'}
+      {p.kind === 'flake' && (
+        <svg viewBox="0 0 16 16" fill="none" stroke={p.color ?? '#8EC4DA'} strokeWidth="1.5" strokeLinecap="round">
+          <path d="M8 1v14M1.9 4.5l12.2 7M14.1 4.5l-12.2 7M8 3.4 6.4 2M8 3.4 9.6 2M8 12.6 6.4 14M8 12.6 9.6 14" />
+        </svg>
+      )}
+      {p.kind === 'star' && (
+        <svg viewBox="0 0 16 16" fill={p.color} stroke="#fff" strokeWidth=".7" strokeLinejoin="round">
+          <path d="M8 .8 10 5.6 15.2 6 11.2 9.4 12.5 14.6 8 11.8 3.5 14.6 4.8 9.4.8 6 6 5.6Z" />
+        </svg>
+      )}
+      {p.kind === 'rays' && (
+        <svg viewBox="0 0 100 100">
+          <defs>
+            <radialGradient id={`kot-rays-${i}`}>
+              <stop offset="0" stopColor={p.color ?? '#FFE28A'} stopOpacity=".95" />
+              <stop offset="1" stopColor={p.color ?? '#FFE28A'} stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          {Array.from({ length: 12 }, (_, n) => {
+            const a0 = (n / 12) * Math.PI * 2
+            const a1 = a0 + Math.PI / 12
+            return <path key={n} d={`M50 50 L${50 + Math.cos(a0) * 50} ${50 + Math.sin(a0) * 50} L${50 + Math.cos(a1) * 50} ${50 + Math.sin(a1) * 50}Z`} fill={`url(#kot-rays-${i})`} />
+          })}
+        </svg>
+      )}
     </span>
   )
 }

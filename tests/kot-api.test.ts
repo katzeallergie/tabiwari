@@ -11,7 +11,7 @@ const B = '00000000-0000-4000-8000-0000000000a2'
 const CAT = '00000000-0000-4000-8000-0000000ca001'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
-const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql']
 
 type Db = { prepare(q: string): { run(): Promise<unknown> } }
 
@@ -31,7 +31,8 @@ let mf: Miniflare
 let env: Env
 /** コットの抽選に使う乱数。テストごとに差し替える */
 let rngImpl: () => number = Math.random
-const app = createApp({ rng: () => rngImpl() })
+// 季節の演出（冬・クリスマス）が日付で混ざらないよう、現在時刻は夏に固定する
+const app = createApp({ rng: () => rngImpl(), push: { now: () => new Date('2026-06-15T12:00:00Z') } })
 
 beforeAll(async () => {
   mf = new Miniflare({
@@ -98,7 +99,7 @@ const noRng = () => {
   throw new Error('rng must not be called')
 }
 
-type Created = Expense & { kot?: { effectId: string; fresh: boolean; firstTime: boolean } }
+type Created = Expense & { kot?: { effectId: string; fresh: boolean; firstTime: boolean; message?: { id: string; text: string } } }
 
 async function createExpense(cookie: string, over: Record<string, unknown> = {}): Promise<{ status: number; body: Created }> {
   const res = await call(cookie, 'POST', '/api/expenses', expenseBody(over))
@@ -126,7 +127,8 @@ describe('コット図鑑 API', () => {
     rngImpl = seq(0.1, 0) // 通常グループの先頭
     const { status, body } = await createExpense(cookie)
     expect(status).toBe(201)
-    expect(body.kot).toEqual({ effectId: 'dash', fresh: true, firstTime: true })
+    expect(body.kot).toMatchObject({ effectId: 'dash', fresh: true, firstTime: true })
+    expect(body.kot?.message?.id).toBeTruthy()
     expect((await getKot(cookie)).found).toEqual([{ effectId: 'dash', count: 1 }])
   })
 
@@ -152,7 +154,8 @@ describe('コット図鑑 API', () => {
     const res = await call(cookie, 'POST', '/api/expenses', body)
     expect(res.status).toBe(201)
     const again = (await res.json()) as Created
-    expect(again.kot).toEqual({ effectId: 'dash', fresh: false, firstTime: false })
+    expect(again.kot).toMatchObject({ effectId: 'dash', fresh: false, firstTime: false })
+    expect(again.kot?.message).toEqual(first.kot?.message) // 再送でも同じひとこと
     expect(await drawCount()).toBe(1)
     expect((await getKot(cookie)).found).toEqual([{ effectId: 'dash', count: 1 }])
     expect((await getState(cookie)).expenses).toHaveLength(1)
@@ -179,7 +182,7 @@ describe('コット図鑑 API', () => {
     expect((await getState(cookie)).expenses).toHaveLength(4)
   })
 
-  it('条件付きの演出は、条件が揃ったときだけ特別枠に加わる（支払い方法・時間帯・境界）', async () => {
+  it('条件付きの演出は、条件が揃ったときだけSuper Rare 枠に加わる（支払い方法・時間帯・境界）', async () => {
     const cookie = await login()
     // 1 件ずつ抽選し、直近の除外に影響されないよう毎回履歴を空にする
     const pick = async (over: Record<string, unknown>, roll: number, idx: number) => {
@@ -188,31 +191,31 @@ describe('コット図鑑 API', () => {
       await clearDraws()
       return id
     }
-    // 特別枠の候補は king, parade, giant, royal の後ろに、成立した条件が morning, night, cash, card の順で加わる
-    expect(await pick({ method: 'card', localHour: 7 }, 0.99, 0.99)).toBe('card') // 末尾
-    expect(await pick({ method: 'card', localHour: 7 }, 0.99, 0.8)).toBe('morning') // 6 候補の 5 番目
-    expect(await pick({ method: 'cash', localHour: 23 }, 0.99, 0.99)).toBe('cash')
-    expect(await pick({ method: 'cash', localHour: 23 }, 0.99, 0.8)).toBe('night')
-    // 時間帯の境界。card は常に付くので、時間帯が成立すると候補が 6 件で idx 0.7 は 5 番目、成立しないと 5 件で 4 番目(royal)
+    // Super Rare 枠の候補は king, parade, giant, suitcase の後ろに、成立した条件が morning, night, cash, card の順で加わる
+    expect(await pick({ method: 'card', localHour: 7 }, 0.9, 0.99)).toBe('card') // 末尾
+    expect(await pick({ method: 'card', localHour: 7 }, 0.9, 0.8)).toBe('morning') // 6 候補の 5 番目
+    expect(await pick({ method: 'cash', localHour: 23 }, 0.9, 0.99)).toBe('cash')
+    expect(await pick({ method: 'cash', localHour: 23 }, 0.9, 0.8)).toBe('night')
+    // 時間帯の境界。card は常に付くので、時間帯が成立すると候補が 6 件で idx 0.7 は 5 番目、成立しないと 5 件で 4 番目(suitcase)
     const expected: [number, string][] = [
       [3, 'night'],
       [4, 'night'],
       [5, 'morning'],
       [9, 'morning'],
-      [10, 'royal'],
-      [21, 'royal'],
+      [10, 'suitcase'],
+      [21, 'suitcase'],
       [22, 'night'],
       [0, 'night'],
     ]
-    for (const [h, want] of expected) expect(await pick({ method: 'card', localHour: h }, 0.99, 0.7), `${h}時`).toBe(want)
+    for (const [h, want] of expected) expect(await pick({ method: 'card', localHour: h }, 0.9, 0.7), `${h}時`).toBe(want)
     // 時刻が無ければ時間帯の条件は効かない
-    expect(await pick({ method: 'card' }, 0.99, 0.7)).toBe('royal')
-    // 特別枠以外では条件付きの演出は出ない
+    expect(await pick({ method: 'card' }, 0.9, 0.7)).toBe('suitcase')
+    // Super Rare 枠以外では条件付きの演出は出ない
     expect(await pick({ method: 'card', localHour: 7 }, 0.1, 0.99)).toBe('read') // 通常の末尾
-    expect(await pick({ method: 'card', localHour: 7 }, 0.8, 0.99)).toBe('skate') // レアの末尾
+    expect(await pick({ method: 'card', localHour: 7 }, 0.8, 0.99)).toBe('munch') // レアの末尾
     // 支出額は問わない
-    expect(await pick({ method: 'card', amount: 1 }, 0.99, 0.99)).toBe('card')
-    expect(await pick({ method: 'card', amount: 999_999_999 }, 0.99, 0.99)).toBe('card')
+    expect(await pick({ method: 'card', amount: 1 }, 0.9, 0.99)).toBe('card')
+    expect(await pick({ method: 'card', amount: 999_999_999 }, 0.9, 0.99)).toBe('card')
   })
 
   it('編集・確定額の更新・削除では抽選せず、削除しても発見は残る', async () => {
@@ -280,7 +283,7 @@ describe('コット図鑑 API', () => {
     rngImpl = seq(0.1, 0)
     await createExpense(cookie, { title: '秘密のランチ', amount: 123456 })
     const cols = await env.DB.prepare("SELECT name FROM pragma_table_info('kot_draws')").all<{ name: string }>()
-    expect(cols.results.map((c) => c.name).sort()).toEqual(['created_at', 'effect_id', 'expense_id', 'seq'])
+    expect(cols.results.map((c) => c.name).sort()).toEqual(['area_id', 'created_at', 'effect_id', 'expense_id', 'message_id', 'seq'])
     const dump = JSON.stringify((await env.DB.prepare('SELECT * FROM kot_draws').all()).results)
     expect(dump).not.toContain('秘密のランチ')
     expect(dump).not.toContain('123456')

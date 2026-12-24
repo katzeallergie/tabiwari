@@ -1,7 +1,7 @@
 import { ChevronLeft } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link } from 'wouter'
-import { KOT_EFFECTS, KOT_TIER_LABEL, SPRITE_FRAMES, kotById, type KotEffect, type KotTier } from '@shared/kot'
+import { KOT_EFFECTS, KOT_TIERS, KOT_TIER_EN, KOT_TIER_LABEL, SPRITE_FRAMES, kotById, type KotEffect } from '@shared/kot'
 import { ErrorBox, PageHeader, Spinner } from '@/components/common'
 import { KotSprite, preloadSprite } from '@/components/KotSprite'
 import { KotStage } from '@/components/KotStage'
@@ -13,7 +13,6 @@ import { discoveredCount, KOT_TOTAL } from '@/lib/kotTicket'
 import { prefersReducedMotion } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-const TIERS: KotTier[] = [0, 1, 2]
 const GUIDE_LINE = 'どのコットに会えたかな？'
 
 interface Shown {
@@ -112,7 +111,9 @@ export function KotPage() {
                       <p className="truncate text-[17px] font-bold leading-snug" aria-live="polite">
                         {shownFound ? shownEffect.name : '？？？'}
                       </p>
-                      <p className="mt-0.5 truncate text-[13px] text-muted">{shownFound ? KOT_TIER_LABEL[shownEffect.tier] : 'まだ会っていないコット'}</p>
+                      <p className="mt-0.5 truncate text-[13px] text-muted">
+                        {shownFound ? <span className={`kot-tier kot-tier-${shownEffect.tier} kot-tier-text`}>{KOT_TIER_LABEL[shownEffect.tier]}</span> : 'まだ会っていないコット'}
+                      </p>
                     </>
                   ) : (
                     <>
@@ -132,18 +133,28 @@ export function KotPage() {
               </div>
             </section>
 
-            {TIERS.map((tier) => (
-              <section key={tier} aria-label={KOT_TIER_LABEL[tier]}>
-                <h2 className="px-1 text-[15px] font-bold">{KOT_TIER_LABEL[tier]}</h2>
-                <ul className="mt-2 grid grid-cols-3 gap-2">
-                  {KOT_EFFECTS.filter((e) => e.tier === tier).map((e) => (
-                    <li key={e.id} className="min-w-0">
-                      <Cell effect={e} count={counts.get(e.id)} selected={shown?.id === e.id} onPick={() => void show(e.id)} />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
+            {KOT_TIERS.map((tier) => {
+              const list = KOT_EFFECTS.filter((e) => e.tier === tier)
+              const got = list.filter((e) => counts.has(e.id)).length
+              return (
+                <section key={tier} aria-label={KOT_TIER_LABEL[tier]} className={`kot-tier kot-tier-${tier}`}>
+                  <h2 className="flex items-center gap-2 px-1">
+                    <span className="kot-tier-chip">{KOT_TIER_EN[tier]}</span>
+                    <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{KOT_TIER_LABEL[tier]}</span>
+                    <span className="font-num text-[13px] font-semibold tabular-nums text-muted">
+                      {got} / {list.length}
+                    </span>
+                  </h2>
+                  <ul className="mt-2 grid grid-cols-3 gap-2">
+                    {list.map((e) => (
+                      <li key={e.id} className="min-w-0">
+                        <Cell effect={e} count={counts.get(e.id)} selected={shown?.id === e.id} onPick={() => void show(e.id)} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )
+            })}
           </>
         )}
       </main>
@@ -152,7 +163,7 @@ export function KotPage() {
 }
 
 function Cell({ effect, count, selected, onPick }: { effect: KotEffect; count: number | undefined; selected: boolean; onPick: () => void }) {
-  const base = 'kot-cell flex min-h-[132px] w-full flex-col items-center justify-start gap-1 rounded-[14px] border bg-surface px-1.5 pb-2 pt-2.5 text-center'
+  const base = 'kot-cell kot-cell-tier flex min-h-[132px] w-full flex-col items-center justify-start gap-1 rounded-[14px] border bg-surface px-1.5 pb-2 pt-2.5 text-center'
   const last = SPRITE_FRAMES[effect.sprite] - 1
   if (count === undefined) {
     return (

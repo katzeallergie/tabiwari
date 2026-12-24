@@ -12,7 +12,7 @@ const CAT = '00000000-0000-4000-8000-0000000ca001'
 const PASS = 'test-passcode-for-vitest-0123456789'
 const SECRET = 'test-session-secret-for-vitest-0123456789abcdef'
 
-const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql']
+const MIGRATIONS = ['0001_init.sql', '0002_wallets.sql', '0003_kot_draws.sql', '0004_classification.sql', '0005_push.sql']
 
 /** コメント行を除いて文ごとに実行する（マイグレーションは文字列リテラル内に ; を含まない） */
 async function applyMigration(db: { prepare(q: string): { run(): Promise<unknown> } }, file: string) {

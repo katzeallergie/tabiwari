@@ -7,6 +7,7 @@ import { formatJpy, formatMoney, type Currency } from '@shared/money'
 import { Avatar, EmptyState, ErrorBox, PageHeader, StatusBadge } from '@/components/common'
 import { CategoryMark } from '@/components/ClassifyPickers'
 import { Collapsible } from '@/components/Collapsible'
+import { NotificationBell } from '@/components/NotificationBell'
 import { ReceiptSheet } from '@/components/ReceiptSheet'
 import { RowActionSheet, expenseTarget, type RowActionTarget } from '@/components/RowActionSheet'
 import { useMountFlash, useScrollToFlash } from '@/lib/flash'
@@ -94,13 +95,16 @@ export function HomePage() {
         title={state.trip.name}
         back={<img src="/logo.png?v=2" alt="" width={32} height={32} className="-ml-0.5 aspect-square h-8 w-8 shrink-0" />}
         right={
-          <Link
-            href="/settings"
-            className="flex h-11 max-w-[8rem] items-center whitespace-nowrap text-sm font-semibold text-rail"
-            aria-label={`表示: ${viewer.name}（設定を開く）`}
-          >
-            <span className="truncate rounded-full bg-rail-soft px-3 py-1">{viewer.name}</span>
-          </Link>
+          <div className="-mr-2 flex items-center">
+            <NotificationBell />
+            <Link
+              href="/settings"
+              className="flex h-11 max-w-[6.5rem] items-center whitespace-nowrap pr-2 text-sm font-semibold text-rail"
+              aria-label={`表示: ${viewer.name}（設定を開く）`}
+            >
+              <span className="truncate rounded-full bg-rail-soft px-2.5 py-1">{viewer.name}</span>
+            </Link>
+          </div>
         }
       />
       <main className="mx-auto max-w-md space-y-5 px-4 pb-52 pt-1">

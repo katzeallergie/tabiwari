@@ -1,4 +1,5 @@
 import type { Area, Category, Expense, Tag } from '@shared/types'
+import { device } from './push'
 
 export class ApiError extends Error {
   constructor(
@@ -15,10 +16,16 @@ export const UNAUTHORIZED_EVENT = 'tabiwari:unauthorized'
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
+    // 端末 ID があれば付ける（その端末の所有者が「操作者」になる）
+    const deviceId = device.peek()
     res = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'x-requested-with': 'tabiwari' },
+      headers: {
+        'content-type': 'application/json',
+        'x-requested-with': 'tabiwari',
+        ...(deviceId ? { 'x-device-id': deviceId } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -44,7 +51,7 @@ export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
-  del: <T>(path: string) => request<T>('DELETE', path),
+  del: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 }
 
 // ---- 分類（エリア・カテゴリ・タグ）----
